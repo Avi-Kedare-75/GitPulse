@@ -1,8 +1,17 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
+import { useNavigate } from 'react-router-dom';
 
 const Dashboard = () => {
   const [analyzing, setAnalyzing] = useState(false);
+  const navigate = useNavigate();
+
+  const handleSelect = (repoName) => {
+    setAnalyzing(true);
+    setTimeout(() => {
+      navigate(`/${repoName}/overview`);
+    }, 2000);
+  };
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -14,13 +23,13 @@ const Dashboard = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
         {[
           { name: 'gitpulse-backend', owner: 'acme-corp', language: 'JavaScript' },
-          { name: 'payments-service', owner: 'acme-corp', language: 'JavaScript' }
+          { name: 'payments-service', owner: 'acme-corp', language: 'TypeScript' }
         ].map((repo, i) => (
           <motion.div 
             key={i}
             whileHover={{ y: -2, scale: 1.01 }}
             className="p-5 rounded-xl border border-border bg-card cursor-pointer hover:border-primary/50 transition-colors"
-            onClick={() => setAnalyzing(true)}
+            onClick={() => handleSelect(repo.name)}
           >
             <div className="flex justify-between items-start mb-2">
               <h3 className="font-semibold text-lg">{repo.owner} / {repo.name}</h3>
@@ -41,7 +50,7 @@ const Dashboard = () => {
             <motion.div 
               className="h-full bg-primary"
               initial={{ width: '0%' }}
-              animate={{ width: '45%' }}
+              animate={{ width: '100%' }}
               transition={{ duration: 2 }}
             ></motion.div>
           </div>
@@ -58,15 +67,11 @@ const Dashboard = () => {
             </div>
             <div className="flex items-center text-sm text-healthy">
               <svg className="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
-              Parsing 243 commits & PRs
+              Parsing commits & PRs
             </div>
             <div className="flex items-center text-sm text-foreground">
               <div className="w-3 h-3 rounded-full border-2 border-primary border-t-transparent animate-spin mr-2 ml-0.5"></div>
-              Building Codebase dependency graph (AST parsing)
-            </div>
-            <div className="flex items-center text-sm text-muted-foreground opacity-50">
-              <div className="w-1.5 h-1.5 rounded-full bg-muted-foreground mr-3 ml-1.5"></div>
-              Mapping Database Schema
+              Building dependency graph
             </div>
           </div>
         </motion.div>

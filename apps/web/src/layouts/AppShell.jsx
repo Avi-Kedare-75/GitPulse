@@ -1,13 +1,52 @@
-import { Outlet } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Outlet, NavLink, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
-import { LogOut, LayoutDashboard, GitBranch, Database, Boxes, BrainCircuit } from 'lucide-react';
+import { LogOut, LayoutDashboard, GitBranch, Database, Boxes, BrainCircuit, RefreshCw } from 'lucide-react';
+import { twMerge } from 'tailwind-merge';
+import { io } from 'socket.io-client';
 
 const AppShell = () => {
   const { user, clearUser } = useAuthStore();
+  const { repoId } = useParams();
+  const defaultRepo = repoId || 'demo';
+  const [liveEvent, setLiveEvent] = useState(null);
+
+  useEffect(() => {
+    const socket = io('http://localhost:3000', {
+      withCredentials: true
+    });
+
+    socket.on('connect', () => {
+      console.log('Connected to realtime server');
+      socket.emit('subscribe', { repositoryId: defaultRepo });
+    });
+
+    socket.on('repo:updated', (data) => {
+      setLiveEvent(data.message);
+      setTimeout(() => setLiveEvent(null), 4000);
+    });
+    
+    socket.on('analysis:progress', (data) => {
+      setLiveEvent(`Analysis: ${data.progress}% - ${data.step}`);
+    });
+
+    return () => {
+      socket.emit('unsubscribe', { repositoryId: defaultRepo });
+      socket.disconnect();
+    };
+  }, [defaultRepo]);
 
   const handleLogout = async () => {
     clearUser();
   };
+
+  const navLinkClasses = ({ isActive }) => 
+    twMerge(
+      'flex items-center space-x-3 px-3 py-2 rounded-lg transition-colors',
+      isActive 
+        ? 'bg-primary/10 text-primary font-medium' 
+        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+    );
 
   return (
     <div className="min-h-screen bg-background flex">
@@ -18,26 +57,26 @@ const AppShell = () => {
         </div>
         
         <nav className="flex-1 p-4 space-y-2">
-          <a href="#" className="flex items-center space-x-3 px-3 py-2 bg-primary/10 text-primary rounded-lg transition-colors">
+          <NavLink to={`/${defaultRepo}/overview`} className={navLinkClasses}>
             <LayoutDashboard size={18} />
             <span>Overview</span>
-          </a>
-          <a href="#" className="flex items-center space-x-3 px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground rounded-lg transition-colors">
+          </NavLink>
+          <NavLink to={`/${defaultRepo}/engineering`} className={navLinkClasses}>
             <GitBranch size={18} />
             <span>Engineering</span>
-          </a>
-          <a href="#" className="flex items-center space-x-3 px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground rounded-lg transition-colors">
+          </NavLink>
+          <NavLink to={`/${defaultRepo}/codebase`} className={navLinkClasses}>
             <Boxes size={18} />
             <span>Codebase</span>
-          </a>
-          <a href="#" className="flex items-center space-x-3 px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground rounded-lg transition-colors">
+          </NavLink>
+          <NavLink to={`/${defaultRepo}/database`} className={navLinkClasses}>
             <Database size={18} />
             <span>Database</span>
-          </a>
-          <a href="#" className="flex items-center space-x-3 px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground rounded-lg transition-colors">
+          </NavLink>
+          <NavLink to={`/${defaultRepo}/insights`} className={navLinkClasses}>
             <BrainCircuit size={18} />
             <span>AI Insights</span>
-          </a>
+          </NavLink>
         </nav>
 
         <div className="p-4 border-t border-border">
@@ -56,8 +95,21 @@ const AppShell = () => {
       </aside>
 
       <main className="flex-1 flex flex-col h-screen overflow-hidden">
-        <header className="h-16 border-b border-border bg-background/80 backdrop-blur flex items-center px-6 shrink-0">
-          <h1 className="text-lg font-semibold">Dashboard</h1>
+        <header className="h-16 border-b border-border bg-background/80 backdrop-blur flex items-center px-6 shrink-0 justify-between">
+          <h1 className="text-lg font-semibold capitalize">{window.location.pathname.split('/').pop() || 'Dashboard'}</h1>
+          
+          <div className="flex items-center space-x-4">
+            {liveEvent && (
+              <div className="text-sm px-3 py-1 bg-secondary/10 border border-secondary/20 rounded-full text-secondary flex items-center animate-in fade-in duration-300">
+                <RefreshCw size={14} className="mr-2 animate-spin" />
+                {liveEvent}
+              </div>
+            )}
+            <div className="text-sm px-3 py-1 bg-muted rounded-full text-muted-foreground border border-border flex items-center">
+              <span className="w-2 h-2 rounded-full bg-healthy mr-2 animate-pulse"></span>
+              Live Sync: <strong className="ml-1 text-foreground">{defaultRepo}</strong>
+            </div>
+          </div>
         </header>
         <div className="flex-1 overflow-auto p-6">
           <Outlet />
