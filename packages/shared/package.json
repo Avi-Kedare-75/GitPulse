@@ -1,0 +1,8 @@
+{
+  "name": "@gitpulse/shared",
+  "version": "1.0.0",
+  "main": "index.js",
+  "dependencies": {
+    "zod": "^3.22.4"
+  }
+}
