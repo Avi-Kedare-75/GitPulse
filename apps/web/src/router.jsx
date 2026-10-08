@@ -5,6 +5,11 @@ import AppShell from './layouts/AppShell.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import Overview from './pages/Overview.jsx';
 import Engineering from './pages/Engineering.jsx';
+import Codebase from './pages/Codebase.jsx';
+import Database from './pages/Database.jsx';
+import Dependencies from './pages/Dependencies.jsx';
+import Insights from './pages/Insights.jsx';
+import NotFound from './pages/NotFound.jsx';
 
 const AppRouter = () => {
   return (
@@ -15,8 +20,12 @@ const AppRouter = () => {
         <Route path="/" element={<Dashboard />} />
         <Route path="/:repoId/overview" element={<Overview />} />
         <Route path="/:repoId/engineering" element={<Engineering />} />
-        {/* Additional protected routes will go here */}
+        <Route path="/:repoId/codebase" element={<Codebase />} />
+        <Route path="/:repoId/database" element={<Database />} />
+        <Route path="/:repoId/dependencies" element={<Dependencies />} />
+        <Route path="/:repoId/insights" element={<Insights />} />
       </Route>
+      <Route path="*" element={<NotFound />} />
     </Routes>
   );
 };

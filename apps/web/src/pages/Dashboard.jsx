@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 
@@ -6,12 +6,28 @@ const Dashboard = () => {
   const [analyzing, setAnalyzing] = useState(false);
   const navigate = useNavigate();
 
-  const handleSelect = (repoName) => {
+  const handleSelect = (repoFullName) => {
     setAnalyzing(true);
     setTimeout(() => {
-      navigate(`/${repoName}/overview`);
-    }, 2000);
+      navigate(`/${encodeURIComponent(repoFullName)}/overview`);
+    }, 1500);
   };
+
+  const [repos, setRepos] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetch('http://localhost:3000/api/repos', { credentials: 'include' })
+      .then(res => res.json())
+      .then(data => {
+        setRepos(Array.isArray(data) ? data : []);
+        setLoading(false);
+      })
+      .catch(err => {
+        console.error(err);
+        setLoading(false);
+      });
+  }, []);
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -20,25 +36,28 @@ const Dashboard = () => {
         <p className="text-muted-foreground">Choose a repository to begin analysis and generate engineering insights.</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-        {[
-          { name: 'gitpulse-backend', owner: 'acme-corp', language: 'JavaScript' },
-          { name: 'payments-service', owner: 'acme-corp', language: 'TypeScript' }
-        ].map((repo, i) => (
-          <motion.div 
-            key={i}
-            whileHover={{ y: -2, scale: 1.01 }}
-            className="p-5 rounded-xl border border-border bg-card cursor-pointer hover:border-primary/50 transition-colors"
-            onClick={() => handleSelect(repo.name)}
-          >
-            <div className="flex justify-between items-start mb-2">
-              <h3 className="font-semibold text-lg">{repo.owner} / {repo.name}</h3>
-              <span className="text-xs px-2 py-1 bg-muted rounded-full text-muted-foreground">{repo.language}</span>
-            </div>
-            <p className="text-sm text-muted-foreground">Last updated 2 days ago</p>
-          </motion.div>
-        ))}
-      </div>
+      {loading ? (
+        <div className="flex justify-center p-12">
+          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+          {repos.map((repo, i) => (
+            <motion.div 
+              key={i}
+              whileHover={{ y: -2, scale: 1.01 }}
+              className="p-5 rounded-xl border border-border bg-card cursor-pointer hover:border-primary/50 transition-colors"
+              onClick={() => handleSelect(repo.full_name)}
+            >
+              <div className="flex justify-between items-start mb-2">
+                <h3 className="font-semibold text-lg">{repo.owner?.login} / {repo.name}</h3>
+                <span className="text-xs px-2 py-1 bg-muted rounded-full text-muted-foreground">{repo.language || 'Code'}</span>
+              </div>
+              <p className="text-sm text-muted-foreground">Last updated {new Date(repo.updated_at).toLocaleDateString()}</p>
+            </motion.div>
+          ))}
+        </div>
+      )}
 
       {analyzing && (
         <motion.div 

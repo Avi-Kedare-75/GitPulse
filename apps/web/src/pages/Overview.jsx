@@ -10,13 +10,14 @@ const Overview = () => {
   useEffect(() => {
     // In a real app we fetch this using auth credentials
     // For demo/speed, we'll inline a fallback if API fails
-    fetch(`/api/repos/${repoId || 'demo'}/metrics`)
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/metrics`, { credentials: 'include' })
       .then(res => res.json())
       .then(setData)
       .catch(console.error);
   }, [repoId]);
 
-  const metrics = data || {
+  const isError = data && data.error;
+  const metrics = (data && !isError) ? data : {
     health: { overall: 85, subScores: { prHealth: 90, reviewHealth: 75, codeStability: 85, issueHealth: 88, releaseHealth: 80, activity: 92 } },
     kpis: {
       prCycleTime: { value: '18h', trend: -2, trendDirection: 'down' },
@@ -32,7 +33,8 @@ const Overview = () => {
     insights: [
       { id: 1, title: 'Review Bottleneck Detected', severity: 'high', description: 'Alice has reviewed 65% of all PRs this week.', action: 'Redistribute reviews' },
       { id: 2, title: 'Code Stability Improving', severity: 'low', description: 'Bug-fix PR ratio decreased by 5% this month.', action: 'Keep it up' }
-    ]
+    ],
+    recentCommits: []
   };
 
   const radarData = [
@@ -132,6 +134,34 @@ const Overview = () => {
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      <div className="p-6 rounded-xl border border-border bg-card">
+        <h3 className="font-semibold mb-4">Recent Commits History</h3>
+        <div className="space-y-4">
+          {metrics.recentCommits && metrics.recentCommits.length > 0 ? metrics.recentCommits.map((commit, i) => (
+            <div key={i} className="flex items-start space-x-4 border-b border-border/50 pb-4 last:border-0 last:pb-0">
+              <div className="w-2 h-2 rounded-full bg-primary mt-2 flex-shrink-0"></div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-foreground truncate" title={commit.message}>{commit.message}</p>
+                <div className="flex items-center text-xs text-muted-foreground mt-1 space-x-2">
+                  <span className="font-mono bg-muted px-1.5 py-0.5 rounded text-foreground/70">{commit.sha}</span>
+                  <span>&bull;</span>
+                  <span>{commit.author}</span>
+                  <span>&bull;</span>
+                  <span>{new Date(commit.date).toLocaleString()}</span>
+                </div>
+              </div>
+              {commit.url && (
+                <a href={commit.url} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline flex-shrink-0 mt-1">
+                  View &rarr;
+                </a>
+              )}
+            </div>
+          )) : (
+            <p className="text-sm text-muted-foreground">No recent commits found or data is loading.</p>
+          )}
         </div>
       </div>
     </div>

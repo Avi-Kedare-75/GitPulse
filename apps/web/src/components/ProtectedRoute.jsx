@@ -3,12 +3,11 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 
 const ProtectedRoute = ({ children }) => {
-  const { isAuthenticated, isLoading, setLoading } = useAuthStore();
+  const { isAuthenticated, isLoading, checkAuth } = useAuthStore();
 
   useEffect(() => {
-    // In a real app we'd fetch /api/auth/me here
-    setLoading(false);
-  }, []);
+    checkAuth();
+  }, [checkAuth]);
 
   if (isLoading) {
     return (

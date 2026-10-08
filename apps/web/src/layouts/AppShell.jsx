@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Outlet, NavLink, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
-import { LogOut, LayoutDashboard, GitBranch, Database, Boxes, BrainCircuit, RefreshCw } from 'lucide-react';
+import { LogOut, LayoutDashboard, GitBranch, Database, Boxes, BrainCircuit, RefreshCw, PackageSearch } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { io } from 'socket.io-client';
 
@@ -57,23 +57,27 @@ const AppShell = () => {
         </div>
         
         <nav className="flex-1 p-4 space-y-2">
-          <NavLink to={`/${defaultRepo}/overview`} className={navLinkClasses}>
+          <NavLink to={`/${encodeURIComponent(defaultRepo)}/overview`} className={navLinkClasses}>
             <LayoutDashboard size={18} />
             <span>Overview</span>
           </NavLink>
-          <NavLink to={`/${defaultRepo}/engineering`} className={navLinkClasses}>
+          <NavLink to={`/${encodeURIComponent(defaultRepo)}/engineering`} className={navLinkClasses}>
             <GitBranch size={18} />
             <span>Engineering</span>
           </NavLink>
-          <NavLink to={`/${defaultRepo}/codebase`} className={navLinkClasses}>
+          <NavLink to={`/${encodeURIComponent(defaultRepo)}/codebase`} className={navLinkClasses}>
             <Boxes size={18} />
             <span>Codebase</span>
           </NavLink>
-          <NavLink to={`/${defaultRepo}/database`} className={navLinkClasses}>
+          <NavLink to={`/${encodeURIComponent(defaultRepo)}/database`} className={navLinkClasses}>
             <Database size={18} />
             <span>Database</span>
           </NavLink>
-          <NavLink to={`/${defaultRepo}/insights`} className={navLinkClasses}>
+          <NavLink to={`/${encodeURIComponent(defaultRepo)}/dependencies`} className={navLinkClasses}>
+            <PackageSearch size={18} />
+            <span>Dependencies</span>
+          </NavLink>
+          <NavLink to={`/${encodeURIComponent(defaultRepo)}/insights`} className={navLinkClasses}>
             <BrainCircuit size={18} />
             <span>AI Insights</span>
           </NavLink>

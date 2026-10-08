@@ -10,9 +10,13 @@ const setupPassport = require('./config/passport');
 const authRoutes = require('./routes/auth.routes');
 const reposRoutes = require('./routes/repos.routes');
 const webhookRoutes = require('./routes/webhook.routes');
+const aiRoutes = require('./routes/ai.routes');
 const { initSocket } = require('./socket');
+const { initGemini } = require('@gitpulse/shared/geminiClient');
 
 dotenv.config({ path: '../../.env' }); // Load from root
+
+initGemini(process.env.GEMINI_API_KEY);
 
 const app = express();
 const server = http.createServer(app);
@@ -37,6 +41,7 @@ setupPassport();
 app.use('/api/auth', authRoutes);
 app.use('/api/repos', reposRoutes);
 app.use('/api/webhooks', webhookRoutes);
+app.use('/api/ai', aiRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', mockMode: process.env.MOCK_MODE === 'true' });
@@ -45,3 +50,4 @@ app.get('/health', (req, res) => {
 server.listen(PORT, () => {
   console.log(`API Server running on port ${PORT}`);
 });
+// Trigger nodemon restart 3
