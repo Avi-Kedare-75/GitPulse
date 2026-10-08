@@ -581,18 +581,18 @@ const getRepoArchitecture = async (req, res) => {
 
     // Wire up edges properly
     if (frontendNode && apiNode) {
-      edges.push({ id: `e-${frontendNode.id}-${apiNode.id}`, source: frontendNode.id, target: apiNode.id, animated: true, label: 'REST API', style: { stroke: 'hsl(var(--muted-foreground))', strokeWidth: 2 } });
+      edges.push({ id: `e-${frontendNode.id}-${apiNode.id}`, source: frontendNode.id, target: apiNode.id, animated: true, type: 'smoothstep', label: 'REST', style: { stroke: frontendNode.style.background, strokeWidth: 2 } });
     }
     if (apiNode && dbNode) {
-      edges.push({ id: `e-${apiNode.id}-${dbNode.id}`, source: apiNode.id, target: dbNode.id, animated: true, style: { stroke: 'hsl(var(--muted-foreground))', strokeWidth: 2 } });
+      edges.push({ id: `e-${apiNode.id}-${dbNode.id}`, source: apiNode.id, target: dbNode.id, animated: true, type: 'smoothstep', style: { stroke: apiNode.style.background, strokeWidth: 2 } });
     }
     if (apiNode && cacheNode) {
-      edges.push({ id: `e-${apiNode.id}-${cacheNode.id}`, source: apiNode.id, target: cacheNode.id, animated: true, style: { stroke: 'hsl(var(--muted-foreground))', strokeWidth: 2 } });
+      edges.push({ id: `e-${apiNode.id}-${cacheNode.id}`, source: apiNode.id, target: cacheNode.id, animated: true, type: 'smoothstep', style: { stroke: apiNode.style.background, strokeWidth: 2 } });
     }
     
     // If no API node, wire frontend directly to DB (fallback mode)
     if (!apiNode && frontendNode && dbNode) {
-      edges.push({ id: `e-${frontendNode.id}-${dbNode.id}`, source: frontendNode.id, target: dbNode.id, animated: true, style: { stroke: 'hsl(var(--muted-foreground))', strokeWidth: 2 } });
+      edges.push({ id: `e-${frontendNode.id}-${dbNode.id}`, source: frontendNode.id, target: dbNode.id, animated: true, type: 'smoothstep', style: { stroke: frontendNode.style.background, strokeWidth: 2 } });
     }
 
     res.json({
@@ -645,8 +645,9 @@ const getRepoDatabase = async (req, res) => {
 
     const nodes = [];
     const edges = [];
+    const colors = ['#ec4899', '#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#84cc16'];
 
-    await Promise.all(modelFiles.map(async (file) => {
+    await Promise.all(modelFiles.map(async (file, index) => {
       try {
         const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: file.path });
         const content = Buffer.from(fileData.content, 'base64').toString('utf-8');
@@ -669,10 +670,12 @@ const getRepoDatabase = async (req, res) => {
            }
         }
 
+        const nodeColor = colors[index % colors.length];
+
         nodes.push({
           id: modelName,
           type: 'tableNode',
-          data: { name: modelName, columns, path: file.path }
+          data: { name: modelName, columns, path: file.path, color: nodeColor }
         });
 
       } catch (err) {}
@@ -690,7 +693,8 @@ const getRepoDatabase = async (req, res) => {
                source: nodes[j].id,
                target: nodes[i].id,
                animated: true,
-               style: { stroke: 'hsl(var(--primary))', strokeWidth: 2 }
+               type: 'smoothstep',
+               style: { stroke: nodes[j].data.color, strokeWidth: 2, opacity: 0.8 }
              });
           }
        }
@@ -721,29 +725,34 @@ const getRepoDependencies = async (req, res) => {
       repo = parts[0];
     }
 
-    let packageJson = {};
-    let packagePath = 'package.json';
+    let allDepsMap = new Map();
 
     try {
       const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
       const { data: treeData } = await octokit.rest.git.getTree({ owner, repo, tree_sha: repoData.default_branch, recursive: 'true' });
       
-      const packageFiles = treeData.tree.filter(f => f.type === 'blob' && f.path.endsWith('package.json'));
-      // Sort by depth (slashes) so root package.json is prioritized
-      packageFiles.sort((a, b) => (a.path.match(/\//g) || []).length - (b.path.match(/\//g) || []).length);
+      const packageFiles = treeData.tree.filter(f => f.type === 'blob' && f.path.endsWith('package.json') && !f.path.includes('node_modules'));
 
-      if (packageFiles.length > 0) {
-         packagePath = packageFiles[0].path;
-         const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: packagePath });
-         packageJson = JSON.parse(Buffer.from(fileData.content, 'base64').toString('utf-8'));
-      }
+      await Promise.all(packageFiles.slice(0, 5).map(async (file) => {
+         try {
+           const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: file.path });
+           const pkg = JSON.parse(Buffer.from(fileData.content, 'base64').toString('utf-8'));
+           
+           if (pkg.dependencies) {
+             Object.entries(pkg.dependencies).forEach(([name, ver]) => allDepsMap.set(name, { name, version: ver, type: 'prod' }));
+           }
+           if (pkg.devDependencies) {
+             Object.entries(pkg.devDependencies).forEach(([name, ver]) => {
+               if (!allDepsMap.has(name)) allDepsMap.set(name, { name, version: ver, type: 'dev' });
+             });
+           }
+         } catch(e) {}
+      }));
     } catch (err) {
       console.error('Failed to parse package.json from tree:', err);
     }
 
-    const deps = Object.entries(packageJson.dependencies || {}).map(([name, ver]) => ({ name, version: ver, type: 'prod' }));
-    const devDeps = Object.entries(packageJson.devDependencies || {}).map(([name, ver]) => ({ name, version: ver, type: 'dev' }));
-    const allDeps = [...deps, ...devDeps];
+    const allDeps = Array.from(allDepsMap.values());
 
     if (allDeps.length === 0) {
       return res.json({ data: [], stats: { total: 0, vulnerable: 0, outdated: 0, upToDate: 0 } });

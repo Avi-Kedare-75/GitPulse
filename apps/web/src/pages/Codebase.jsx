@@ -2,6 +2,7 @@ import { useState } from 'react';
 import DependencyGraph from '../components/codebase/DependencyGraph';
 import Hotspots from '../components/codebase/Hotspots';
 import Architecture from '../components/codebase/Architecture';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 
 const Codebase = () => {
   const [activeTab, setActiveTab] = useState('graph');
@@ -30,9 +31,11 @@ const Codebase = () => {
       </div>
       
       <div className="flex-1 min-h-0 relative">
-        {activeTab === 'graph' && <DependencyGraph />}
-        {activeTab === 'hotspots' && <Hotspots />}
-        {activeTab === 'architecture' && <Architecture />}
+        <ErrorBoundary>
+          {activeTab === 'graph' && <DependencyGraph />}
+          {activeTab === 'hotspots' && <Hotspots />}
+          {activeTab === 'architecture' && <Architecture />}
+        </ErrorBoundary>
       </div>
     </div>
   );

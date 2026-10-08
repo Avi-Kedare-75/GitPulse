@@ -91,6 +91,10 @@ const AppShell = () => {
               <p className="text-xs text-muted-foreground truncate">@{user?.username}</p>
             </div>
           </div>
+          <NavLink to="/" className="flex items-center space-x-2 w-full px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors mb-2">
+            <RefreshCw size={16} />
+            <span>Change Repository</span>
+          </NavLink>
           <button onClick={handleLogout} className="flex items-center space-x-2 w-full px-3 py-2 text-sm text-muted-foreground hover:text-risk hover:bg-risk/10 rounded-lg transition-colors">
             <LogOut size={16} />
             <span>Log out</span>

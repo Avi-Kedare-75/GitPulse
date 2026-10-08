@@ -167,7 +167,7 @@ const DependencyGraph = () => {
                   <div className="w-2.5 h-2.5 rounded-full bg-risk/80"></div>
                   <div className="w-2.5 h-2.5 rounded-full bg-warning/80"></div>
                   <div className="w-2.5 h-2.5 rounded-full bg-healthy/80"></div>
-                  <span className="ml-2 text-[10px] text-muted-foreground font-mono truncate">{selectedNode.data.label}</span>
+                  <span className="ml-2 text-[10px] text-muted-foreground font-mono truncate">{selectedNode?.data?.label || 'code'}</span>
                 </div>
                 <div className="p-4 overflow-auto text-[11px] md:text-xs text-foreground/90 whitespace-pre font-mono leading-relaxed max-h-80">
                   {loadingDetails ? 'Loading code...' : (fileDetails?.content || 'No content available.')}

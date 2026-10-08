@@ -121,25 +121,34 @@ const Database = () => {
 
             <div className="space-y-8">
               <div>
-                <p className="text-xs text-muted-foreground uppercase tracking-wider mb-4 font-semibold">Request Flow Mapping</p>
-                <div className="flex flex-col space-y-2">
-                  <div className="flex items-center p-2 rounded bg-muted/30 border border-border text-sm">
-                    <span className="px-2 py-1 bg-accent/20 text-accent rounded mr-3 font-mono text-xs">POST</span>
-                    <span className="font-mono">/api/{selectedTable.data.name.toLowerCase()}s</span>
+                <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold mb-4">Request Flow Mapping</p>
+                <div className="flex flex-col space-y-1 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-transparent before:via-border before:to-transparent">
+                  
+                  {/* Route Node */}
+                  <div className="relative flex items-center p-3 rounded-lg bg-card/40 backdrop-blur border border-border hover:border-primary/50 transition-colors z-10 group/flow">
+                    <div className="absolute -left-1.5 w-3 h-3 rounded-full bg-primary/20 border border-primary/50 group-hover/flow:bg-primary group-hover/flow:shadow-[0_0_8px_rgba(139,92,246,0.6)] transition-all"></div>
+                    <div className="ml-4 flex items-center w-full">
+                      <span className="px-1.5 py-0.5 bg-info/20 text-info rounded-[4px] mr-3 font-mono text-[10px] font-bold">POST</span>
+                      <span className="font-mono text-xs text-foreground/80">/api/{selectedTable.data.name.toLowerCase()}s</span>
+                    </div>
                   </div>
-                  <div className="flex justify-center text-muted-foreground">
-                    <ArrowRight size={16} className="rotate-90" />
+                  
+                  {/* Controller Node */}
+                  <div className="relative flex items-center p-3 rounded-lg bg-card/40 backdrop-blur border border-border hover:border-secondary/50 transition-colors z-10 group/flow ml-4">
+                    <div className="absolute -left-1.5 w-3 h-3 rounded-full bg-secondary/20 border border-secondary/50 group-hover/flow:bg-secondary group-hover/flow:shadow-[0_0_8px_rgba(236,72,153,0.6)] transition-all"></div>
+                    <div className="ml-4 flex items-center w-full">
+                      <Code size={14} className="mr-3 text-secondary" />
+                      <span className="font-mono text-xs text-foreground/80">{selectedTable.data.name.toLowerCase()}.controller.js</span>
+                    </div>
                   </div>
-                  <div className="flex items-center p-2 rounded bg-muted/30 border border-border text-sm">
-                    <Code size={14} className="mr-3 text-secondary" />
-                    <span className="font-mono">{selectedTable.data.name.toLowerCase()}.controller.js</span>
-                  </div>
-                  <div className="flex justify-center text-muted-foreground">
-                    <ArrowRight size={16} className="rotate-90" />
-                  </div>
-                  <div className="flex items-center p-2 rounded border border-primary/50 bg-primary/10 text-primary font-bold text-sm">
-                    <DbIcon size={14} className="mr-3" />
-                    <span>{selectedTable.data.name} Table</span>
+                  
+                  {/* Database Node */}
+                  <div className="relative flex items-center p-3 rounded-lg bg-primary/5 backdrop-blur border border-primary/30 hover:bg-primary/10 transition-colors z-10 group/flow ml-8">
+                    <div className="absolute -left-1.5 w-3 h-3 rounded-full bg-primary/20 border border-primary/50 group-hover/flow:bg-primary group-hover/flow:shadow-[0_0_8px_rgba(139,92,246,0.8)] transition-all"></div>
+                    <div className="ml-4 flex items-center w-full">
+                      <DbIcon size={14} className="mr-3 text-primary" />
+                      <span className="font-bold text-xs text-primary">{selectedTable.data.name} Table</span>
+                    </div>
                   </div>
                 </div>
               </div>

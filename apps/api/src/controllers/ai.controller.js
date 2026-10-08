@@ -48,6 +48,9 @@ const askAi = async (req, res) => {
   const enhancedPrompt = `
   Context: You are GitPulse AI, an expert developer assistant. You are analyzing repository ${repoId || 'unknown'}.
   Repository Context: ${contextSnippet}
+  
+  CRITICAL INSTRUCTION: You must ONLY answer questions directly related to software engineering, this specific codebase, or the provided repository context. If the user asks a general knowledge question (e.g., "what is 2+2", "tell me a joke", "who is the president"), you MUST politely decline and state that you are strictly a codebase analysis assistant.
+  
   The user is asking a question about their codebase. Provide a direct, helpful, and concise answer.
   
   Question: ${prompt}

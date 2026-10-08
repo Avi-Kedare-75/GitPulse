@@ -15,28 +15,85 @@ const Insights = () => {
   const [loadingInsights, setLoadingInsights] = useState(true);
 
   useEffect(() => {
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/hotspots`, { credentials: 'include' })
-      .then(res => res.json())
-      .then(data => {
-        if (data.hotspots) {
-          const generated = data.hotspots.slice(0, 3).map((h, i) => ({
-            id: i,
-            type: h.risk === 'high' ? 'risk' : 'activity',
-            title: h.risk === 'high' ? 'Severe Hotspot Detected' : 'Active File',
-            content: `${h.name} has been modified ${h.changes} times by ${h.contributors} contributors. ${h.risk === 'high' ? 'Consider refactoring to reduce complexity.' : 'Good collaboration!'}`,
-            time: 'Recently',
-            icon: h.risk === 'high' ? ShieldAlert : Activity,
-            color: h.risk === 'high' ? 'text-risk' : 'text-secondary',
-            bg: h.risk === 'high' ? 'bg-risk/10' : 'bg-secondary/10'
-          }));
-          setInsights(generated.length > 0 ? generated : [{ id: 0, title: 'Codebase Healthy', content: 'No severe hotspots detected in recent commits.', icon: Zap, color: 'text-healthy', bg: 'bg-healthy/10' }]);
+    const fetchInsights = async () => {
+      try {
+        const repoUrl = `http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}`;
+        
+        // Fetch data from multiple intelligence endpoints
+        const [hotspotsRes, depsRes, archRes] = await Promise.all([
+          fetch(`${repoUrl}/hotspots`, { credentials: 'include' }).then(r => r.json().catch(() => ({}))),
+          fetch(`${repoUrl}/dependencies`, { credentials: 'include' }).then(r => r.json().catch(() => ({}))),
+          fetch(`${repoUrl}/architecture`, { credentials: 'include' }).then(r => r.json().catch(() => ({})))
+        ]);
+
+        const newInsights = [];
+        let idCounter = 0;
+
+        // 1. Architecture Insight
+        if (archRes.description) {
+          newInsights.push({
+            id: idCounter++,
+            title: 'Stack Detected',
+            content: archRes.description,
+            time: 'Just now',
+            icon: Sparkles,
+            color: 'text-primary',
+            bg: 'bg-primary/10'
+          });
         }
+
+        // 2. Dependency Insight
+        if (depsRes.stats) {
+          if (depsRes.stats.vulnerable > 0) {
+            newInsights.push({
+              id: idCounter++,
+              title: 'Security Vulnerability',
+              content: `Found ${depsRes.stats.vulnerable} vulnerable packages in your dependencies. Highly recommended to update them immediately to patch security flaws.`,
+              time: 'Recently',
+              icon: ShieldAlert,
+              color: 'text-risk',
+              bg: 'bg-risk/10'
+            });
+          } else {
+            newInsights.push({
+              id: idCounter++,
+              title: 'Dependency Health',
+              content: `Analyzed ${depsRes.stats.total} packages. No critical vulnerabilities found. Your dependency tree is healthy.`,
+              time: 'Recently',
+              icon: Zap,
+              color: 'text-healthy',
+              bg: 'bg-healthy/10'
+            });
+          }
+        }
+
+        // 3. Hotspot Insight
+        if (hotspotsRes.hotspots && hotspotsRes.hotspots.length > 0) {
+          const topHotspot = hotspotsRes.hotspots[0];
+          newInsights.push({
+            id: idCounter++,
+            title: topHotspot.risk === 'high' ? 'High Risk Hotspot' : 'Active Development Zone',
+            content: `The file \`${topHotspot.name}\` has high churn (${topHotspot.changes} modifications). ${topHotspot.risk === 'high' ? 'This indicates high complexity and is a strong candidate for refactoring.' : 'This seems to be the current focus of active development.'}`,
+            time: 'Based on git history',
+            icon: Activity,
+            color: topHotspot.risk === 'high' ? 'text-warning' : 'text-secondary',
+            bg: topHotspot.risk === 'high' ? 'bg-warning/10' : 'bg-secondary/10'
+          });
+        }
+
+        if (newInsights.length === 0) {
+           newInsights.push({ id: 0, title: 'Codebase Healthy', content: 'Analysis completed. No immediate actions required.', icon: Zap, color: 'text-healthy', bg: 'bg-healthy/10' });
+        }
+
+        setInsights(newInsights);
+      } catch (err) {
+        console.error('Failed to generate insights:', err);
+      } finally {
         setLoadingInsights(false);
-      })
-      .catch(err => {
-        console.error(err);
-        setLoadingInsights(false);
-      });
+      }
+    };
+
+    fetchInsights();
   }, [repoId]);
 
   const handleSend = async (e) => {
@@ -68,6 +125,27 @@ const Insights = () => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
 
+  const formatMessage = (content) => {
+    if (!content) return null;
+    return content.split('\n').map((line, i) => {
+      // Split by bold (**...**) and code (`...`)
+      const parts = line.split(/(\*\*.*?\*\*|`.*?`)/g);
+      return (
+        <span key={i} className="block min-h-[1em]">
+          {parts.map((part, j) => {
+            if (part.startsWith('**') && part.endsWith('**')) {
+               return <strong key={j} className="font-bold text-foreground">{part.slice(2, -2)}</strong>;
+            }
+            if (part.startsWith('`') && part.endsWith('`')) {
+               return <code key={j} className="bg-background/80 px-1.5 py-0.5 rounded text-[13px] border border-border/50 text-secondary mx-0.5 font-mono">{part.slice(1, -1)}</code>;
+            }
+            return <span key={j}>{part}</span>;
+          })}
+        </span>
+      );
+    });
+  };
+
   return (
     <div className="h-full flex flex-col lg:flex-row gap-6 animate-in fade-in duration-500">
       
@@ -96,7 +174,7 @@ const Insights = () => {
                     <span className="text-xs text-muted-foreground">{insight.time}</span>
                   </div>
                 </div>
-                <p className="text-sm text-foreground/80 leading-relaxed pl-11">{insight.content}</p>
+                <p className="text-sm text-foreground/80 leading-relaxed pl-11">{formatMessage(insight.content)}</p>
               </div>
             )
           })}
@@ -116,8 +194,8 @@ const Insights = () => {
                 <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${msg.role === 'user' ? 'bg-primary/20 text-primary ml-3' : 'bg-secondary/20 text-secondary mr-3'}`}>
                   {msg.role === 'user' ? <User size={16}/> : <Bot size={16}/>}
                 </div>
-                <div className={`p-4 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-sm' : 'bg-muted border border-border rounded-tl-sm'}`}>
-                  {msg.content}
+                <div className={`p-4 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-sm' : 'bg-muted border border-border rounded-tl-sm text-foreground/90'}`}>
+                  {msg.role === 'user' ? msg.content : formatMessage(msg.content)}
                 </div>
               </div>
             </div>
