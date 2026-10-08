@@ -1,11 +1,12 @@
 const express = require('express');
 const { requireAuth } = require('../middlewares/auth.middleware');
-const { getRepoMetrics, getMyRepos, getRepoEngineering, getRepoCodebase, getFileDetails, getRepoHotspots, getRepoArchitecture, getRepoDatabase, getRepoDependencies } = require('../controllers/repos.controller');
+const { getRepoMetrics, getMyRepos, getRepoEngineering, getRepoCodebase, getFileDetails, getRepoHotspots, getRepoArchitecture, getRepoDatabase, getRepoDependencies, analyzeRepo } = require('../controllers/repos.controller');
 
 const router = express.Router();
 
 router.use(requireAuth);
 router.get('/', getMyRepos);
+router.post('/analyze', analyzeRepo);
 router.get('/:id/metrics', getRepoMetrics);
 router.get('/:id/engineering', getRepoEngineering);
 router.get('/:id/codebase', getRepoCodebase);

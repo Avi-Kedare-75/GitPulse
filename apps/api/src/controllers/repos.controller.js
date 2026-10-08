@@ -6,7 +6,7 @@ const getRepoMetrics = async (req, res) => {
   const { id } = req.params;
   const decodedRepoFullName = decodeURIComponent(id); // e.g., "Avi-Kedare/GitPulse"
   
-  if (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123') {
+  if (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo') {
     return res.json({ /* MOCK DATA OMITTED FOR BREVITY, Handled by frontend fallback */ });
   }
 
@@ -14,7 +14,10 @@ const getRepoMetrics = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No GitHub token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
@@ -113,6 +116,10 @@ const getMyRepos = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
     
+    if (fullUser.accessToken === 'demo_token') {
+      return res.json([]);
+    }
+
     console.log(`Fetching repos for user using token: ${fullUser.accessToken.substring(0, 10)}...`);
     const response = await fetch('https://api.github.com/user/repos?sort=updated&per_page=20', {
       headers: {
@@ -135,7 +142,7 @@ const getRepoEngineering = async (req, res) => {
   const { id } = req.params;
   const decodedRepoFullName = decodeURIComponent(id);
   
-  if (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123') {
+  if (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo') {
     return res.json({ /* handled by frontend */ });
   }
 
@@ -143,7 +150,10 @@ const getRepoEngineering = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
     if (parts.length === 2) {
@@ -226,7 +236,10 @@ const getRepoCodebase = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
     if (parts.length === 2) {
@@ -330,7 +343,10 @@ const getFileDetails = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
     if (parts.length === 2) {
@@ -417,7 +433,10 @@ const getRepoHotspots = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
     if (parts.length === 2) {
@@ -478,7 +497,10 @@ const getRepoArchitecture = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
     if (parts.length === 2) {
@@ -614,7 +636,10 @@ const getRepoDatabase = async (req, res) => {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
     if (parts.length === 2) {
@@ -711,11 +736,18 @@ const getRepoDependencies = async (req, res) => {
   const { id } = req.params;
   const decodedRepoFullName = decodeURIComponent(id);
 
+  if (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo') {
+    return res.json({ /* MOCK */ });
+  }
+
   try {
     const fullUser = await User.findById(req.user._id);
     if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
 
-    const octokit = new Octokit({ auth: fullUser.accessToken });
+    const isDemo = fullUser.accessToken === 'demo_token';
+    const octokit = isDemo 
+      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+      : new Octokit({ auth: fullUser.accessToken });
     let owner, repo;
     const parts = decodedRepoFullName.split('/');
     if (parts.length === 2) {
@@ -810,4 +842,45 @@ const getRepoDependencies = async (req, res) => {
   }
 };
 
-module.exports = { getRepoMetrics, getMyRepos, getRepoEngineering, getRepoCodebase, getFileDetails, getRepoHotspots, getRepoArchitecture, getRepoDatabase, getRepoDependencies };
+const { Queue } = require('bullmq');
+
+const connection = {
+  host: process.env.REDIS_HOST || 'localhost',
+  port: parseInt(process.env.REDIS_PORT || '6379')
+};
+const syncQueue = new Queue('repository-sync', { connection });
+
+const analyzeRepo = async (req, res) => {
+  const { repoUrl } = req.body;
+  if (!repoUrl) return res.status(400).json({ error: 'repoUrl is required' });
+
+  try {
+    let owner, repo;
+    
+    // Parse GitHub URL or owner/repo format
+    const cleanUrl = repoUrl.replace(/^(https?:\/\/)?(www\.)?github\.com\//, '').replace(/\/$/, '');
+    const parts = cleanUrl.split('/');
+    
+    if (parts.length >= 2) {
+      owner = parts[0];
+      repo = parts[1].replace('.git', '');
+    } else {
+      return res.status(400).json({ error: 'Invalid repository format. Use owner/repo or a GitHub URL' });
+    }
+
+    // Queue the job
+    await syncQueue.add('sync', {
+      repositoryId: `${owner}/${repo}`,
+      owner,
+      repo,
+      event: 'manual_analysis'
+    });
+
+    res.json({ success: true, owner, repo, message: 'Repository queued for analysis' });
+  } catch (error) {
+    console.error('Failed to queue repository:', error);
+    res.status(500).json({ error: 'Failed to queue repository' });
+  }
+};
+
+module.exports = { getRepoMetrics, getMyRepos, getRepoEngineering, getRepoCodebase, getFileDetails, getRepoHotspots, getRepoArchitecture, getRepoDatabase, getRepoDependencies, analyzeRepo };

@@ -5,15 +5,32 @@ import '@xyflow/react/dist/style.css';
 import { X } from 'lucide-react';
 import dagre from 'dagre';
 
+const nodeStyle = (bg) => ({
+  background: bg, color: '#ffffff', border: 'none', borderRadius: '8px',
+  padding: '10px 16px', fontWeight: '600', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.3)'
+});
+
 const fallbackNodes = [
-  { id: 'routes', data: { label: 'api.routes.js' }, position: { x: 0, y: 0 }, style: { background: 'hsl(var(--primary))', color: '#fff', border: 'none', borderRadius: '8px' } },
-  { id: 'auth.controller', data: { label: 'auth.controller.js' }, position: { x: 0, y: 0 }, style: { background: 'hsl(var(--secondary))', color: '#fff', border: 'none', borderRadius: '8px' } },
-  { id: 'repo.controller', data: { label: 'repo.controller.js' }, position: { x: 0, y: 0 }, style: { background: 'hsl(var(--secondary))', color: '#fff', border: 'none', borderRadius: '8px' } },
+  { id: 'index.js', data: { label: 'index.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#3b82f6') },
+  { id: 'app.js', data: { label: 'app.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#3b82f6') },
+  { id: 'routes.js', data: { label: 'api/routes.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#8b5cf6') },
+  { id: 'auth.controller', data: { label: 'auth.controller.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#ec4899') },
+  { id: 'user.controller', data: { label: 'user.controller.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#ec4899') },
+  { id: 'user.model', data: { label: 'user.model.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#10b981') },
+  { id: 'db.js', data: { label: 'db/connection.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#10b981') },
+  { id: 'utils.js', data: { label: 'utils/helpers.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#f59e0b') }
 ];
 
 const fallbackEdges = [
-  { id: 'e1', source: 'routes', target: 'auth.controller', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e2', source: 'routes', target: 'repo.controller', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } }
+  { id: 'e1', source: 'index.js', target: 'app.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e2', source: 'app.js', target: 'routes.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e3', source: 'app.js', target: 'db.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e4', source: 'routes.js', target: 'auth.controller', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e5', source: 'routes.js', target: 'user.controller', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e6', source: 'auth.controller', target: 'user.model', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e7', source: 'user.controller', target: 'user.model', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e8', source: 'user.model', target: 'db.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
+  { id: 'e9', source: 'auth.controller', target: 'utils.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } }
 ];
 
 const getLayoutedElements = (nodes, edges) => {
@@ -52,22 +69,37 @@ const DependencyGraph = () => {
   const [selectedNode, setSelectedNode] = useState(null);
   const [fileDetails, setFileDetails] = useState(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/codebase`, { credentials: 'include' })
+    if (!repoId || repoId === 'demo') {
+      const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(fallbackNodes, fallbackEdges);
+      setNodes(layoutedNodes);
+      setEdges(layoutedEdges);
+      setLoading(false);
+      return;
+    }
+    
+    setLoading(true);
+
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/codebase`, { credentials: 'include' })
       .then(res => res.json())
       .then(data => {
-        const rawNodes = data?.nodes && data.nodes.length > 0 ? data.nodes : fallbackNodes;
-        const rawEdges = data?.edges && data.edges.length > 0 ? data.edges : fallbackEdges;
+        if (data.error) {
+          setErrorMsg(data.error);
+          setLoading(false);
+          return;
+        }
         
-        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(rawNodes, rawEdges);
+        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(data?.nodes || [], data?.edges || []);
         setNodes(layoutedNodes);
         setEdges(layoutedEdges);
+        setLoading(false);
       })
       .catch(err => {
-        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(fallbackNodes, fallbackEdges);
-        setNodes(layoutedNodes);
-        setEdges(layoutedEdges);
+        setErrorMsg('Failed to fetch dependency graph data.');
+        setLoading(false);
       });
   }, [repoId, setNodes, setEdges]);
 
@@ -94,6 +126,26 @@ const DependencyGraph = () => {
         setLoadingDetails(false);
       });
   }, [repoId, edges, nodes]);
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full space-y-4">
+        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+        <p className="text-muted-foreground text-sm font-medium">Analyzing dependency graph...</p>
+      </div>
+    );
+  }
+
+  if (errorMsg) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full space-y-4">
+        <h2 className="text-xl font-bold text-destructive">Failed to fetch dependency graph</h2>
+        <p className="text-muted-foreground text-center max-w-md">
+          {errorMsg || 'The GitHub API unauthenticated rate limit may have been exhausted. Please log in with GitHub to analyze custom repositories.'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full h-full flex relative rounded-xl overflow-hidden border border-border">

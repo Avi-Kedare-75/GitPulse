@@ -17,7 +17,17 @@ const Insights = () => {
   useEffect(() => {
     const fetchInsights = async () => {
       try {
-        const repoUrl = `http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}`;
+        if (!repoId || repoId === 'demo') {
+          setInsights([
+            { id: 1, title: 'Stack Detected', content: 'Microservices architecture detected with React client, Node gateway, and Redis caching.', time: 'Just now', icon: Sparkles, color: 'text-primary', bg: 'bg-primary/10' },
+            { id: 2, title: 'Security Alert', content: 'Found 3 vulnerable packages in package.json (lodash, axios).', time: '1m ago', icon: ShieldAlert, color: 'text-risk', bg: 'bg-risk/10' },
+            { id: 3, title: 'Refactor Opportunity', content: 'api.routes.js is a complex file. Consider breaking it down.', time: '2m ago', icon: Zap, color: 'text-warning', bg: 'bg-warning/10' }
+          ]);
+          setLoadingInsights(false);
+          return;
+        }
+
+        const repoUrl = `http://localhost:3000/api/repos/${encodeURIComponent(repoId)}`;
         
         // Fetch data from multiple intelligence endpoints
         const [hotspotsRes, depsRes, archRes] = await Promise.all([

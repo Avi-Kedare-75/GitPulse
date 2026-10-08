@@ -9,7 +9,20 @@ const Dependencies = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/dependencies`, { credentials: 'include' })
+    if (!repoId || repoId === 'demo') {
+      setData([
+        { name: 'express', version: '^4.18.2', latest: '4.18.2', type: 'dependencies', status: 'up-to-date', vulnerabilities: 0 },
+        { name: 'react', version: '^18.2.0', latest: '18.2.0', type: 'dependencies', status: 'up-to-date', vulnerabilities: 0 },
+        { name: 'lodash', version: '^4.17.20', latest: '4.17.21', type: 'dependencies', status: 'vulnerable', vulnerabilities: 2 },
+        { name: 'axios', version: '^0.21.1', latest: '1.6.0', type: 'dependencies', status: 'outdated', vulnerabilities: 1 },
+        { name: 'typescript', version: '^4.9.5', latest: '5.2.2', type: 'devDependencies', status: 'outdated', vulnerabilities: 0 }
+      ]);
+      setStats({ total: 42, vulnerable: 3, outdated: 8, upToDate: 31 });
+      setLoading(false);
+      return;
+    }
+
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/dependencies`, { credentials: 'include' })
       .then(res => res.json())
       .then(resData => {
         if (resData.data) {
@@ -23,6 +36,15 @@ const Dependencies = () => {
         setLoading(false);
       });
   }, [repoId]);
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full space-y-4">
+        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+        <p className="text-muted-foreground text-sm font-medium">Analyzing dependencies...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full flex flex-col space-y-6 animate-in fade-in duration-500">

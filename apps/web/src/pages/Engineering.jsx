@@ -5,13 +5,47 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Toolti
 const Engineering = () => {
   const { repoId } = useParams();
   const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/engineering`, { credentials: 'include' })
+    if (!repoId || repoId === 'demo') {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/engineering`, { credentials: 'include' })
       .then(res => res.json())
-      .then(setData)
-      .catch(console.error);
+      .then(resData => {
+        setData(resData);
+        setLoading(false);
+      })
+      .catch(err => {
+        console.error(err);
+        setLoading(false);
+      });
   }, [repoId]);
+
+  const isError = data && data.error;
+
+  if (isError) {
+    return (
+      <div className="flex flex-col items-center justify-center h-96 space-y-4">
+        <h2 className="text-xl font-bold text-destructive">Failed to fetch engineering data</h2>
+        <p className="text-muted-foreground text-center max-w-md">
+          {data.error || 'The GitHub API unauthenticated rate limit (60 requests/hr) may have been exhausted. Please log in with GitHub to analyze custom repositories.'}
+        </p>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-96 space-y-4">
+        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+        <p className="text-muted-foreground text-sm font-medium">Analyzing engineering metrics...</p>
+      </div>
+    );
+  }
 
   const prSizeData = data?.prSizeData || [
     { size: '< 100 LOC', count: 45 },

@@ -47,7 +47,25 @@ const Database = () => {
   const [loadingDetails, setLoadingDetails] = useState(false);
 
   useEffect(() => {
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/database`, { credentials: 'include' })
+    if (!repoId || repoId === 'demo') {
+      const mockNodes = [
+        { id: 'users', type: 'tableNode', data: { label: 'users', columns: [{ name: 'id', type: 'uuid', isPk: true }, { name: 'email', type: 'varchar' }, { name: 'password_hash', type: 'varchar' }] }, position: { x: 0, y: 0 } },
+        { id: 'posts', type: 'tableNode', data: { label: 'posts', columns: [{ name: 'id', type: 'uuid', isPk: true }, { name: 'user_id', type: 'uuid', isFk: true }, { name: 'title', type: 'varchar' }, { name: 'content', type: 'text' }] }, position: { x: 0, y: 0 } },
+        { id: 'comments', type: 'tableNode', data: { label: 'comments', columns: [{ name: 'id', type: 'uuid', isPk: true }, { name: 'post_id', type: 'uuid', isFk: true }, { name: 'user_id', type: 'uuid', isFk: true }, { name: 'body', type: 'text' }] }, position: { x: 0, y: 0 } }
+      ];
+      const mockEdges = [
+        { id: 'e1', source: 'users', target: 'posts', type: 'smoothstep', animated: true, markerEnd: { type: MarkerType.ArrowClosed, color: 'hsl(var(--primary))' }, style: { stroke: 'hsl(var(--primary))', strokeWidth: 2 } },
+        { id: 'e2', source: 'posts', target: 'comments', type: 'smoothstep', animated: true, markerEnd: { type: MarkerType.ArrowClosed, color: 'hsl(var(--primary))' }, style: { stroke: 'hsl(var(--primary))', strokeWidth: 2 } },
+        { id: 'e3', source: 'users', target: 'comments', type: 'smoothstep', animated: true, markerEnd: { type: MarkerType.ArrowClosed, color: 'hsl(var(--primary))' }, style: { stroke: 'hsl(var(--primary))', strokeWidth: 2 } }
+      ];
+      const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(mockNodes, mockEdges);
+      setNodes(layoutedNodes);
+      setEdges(layoutedEdges);
+      setLoading(false);
+      return;
+    }
+
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/database`, { credentials: 'include' })
       .then(res => res.json())
       .then(data => {
         if (data.nodes) {
@@ -81,6 +99,15 @@ const Database = () => {
       setTableDetails(null);
     }
   }, [repoId]);
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full space-y-4">
+        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+        <p className="text-muted-foreground text-sm font-medium">Analyzing database schema...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full h-full flex flex-col space-y-4 animate-in fade-in duration-500">

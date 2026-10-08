@@ -11,7 +11,10 @@ const askAi = async (req, res) => {
     const decodedRepoFullName = decodeURIComponent(repoId);
     const fullUser = await User.findById(req.user._id);
     if (fullUser && fullUser.accessToken && decodedRepoFullName) {
-      const octokit = new Octokit({ auth: fullUser.accessToken });
+      const isDemo = fullUser.accessToken === 'demo_token';
+      const octokit = isDemo 
+        ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
+        : new Octokit({ auth: fullUser.accessToken });
       const parts = decodedRepoFullName.split('/');
       const owner = parts.length === 2 ? parts[0] : fullUser.username;
       const repo = parts.length === 2 ? parts[1] : parts[0];

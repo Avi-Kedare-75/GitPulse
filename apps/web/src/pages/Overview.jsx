@@ -6,18 +6,50 @@ import { AlertCircle, ArrowDown, ArrowUp, Activity, CheckCircle2 } from 'lucide-
 const Overview = () => {
   const { repoId } = useParams();
   const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
   
   useEffect(() => {
-    // In a real app we fetch this using auth credentials
-    // For demo/speed, we'll inline a fallback if API fails
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/metrics`, { credentials: 'include' })
+    if (!repoId || repoId === 'demo') {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/metrics`, { credentials: 'include' })
       .then(res => res.json())
-      .then(setData)
-      .catch(console.error);
+      .then(resData => {
+        setData(resData);
+        setLoading(false);
+      })
+      .catch(err => {
+        console.error(err);
+        setLoading(false);
+      });
   }, [repoId]);
 
   const isError = data && data.error;
-  const metrics = (data && !isError) ? data : {
+
+  if (isError) {
+    return (
+      <div className="flex flex-col items-center justify-center h-96 space-y-4">
+        <AlertCircle className="w-16 h-16 text-destructive" />
+        <h2 className="text-xl font-bold text-destructive">Failed to fetch live repository data</h2>
+        <p className="text-muted-foreground text-center max-w-md">
+          {data.error || 'The GitHub API unauthenticated rate limit (60 requests/hr) may have been exhausted. Please log in with GitHub to increase your limit to 5,000 requests/hr and analyze custom repositories.'}
+        </p>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-96 space-y-4">
+        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
+        <p className="text-muted-foreground text-sm font-medium">Analyzing repository metrics...</p>
+      </div>
+    );
+  }
+
+  const metrics = data || {
     health: { overall: 85, subScores: { prHealth: 90, reviewHealth: 75, codeStability: 85, issueHealth: 88, releaseHealth: 80, activity: 92 } },
     kpis: {
       prCycleTime: { value: '18h', trend: -2, trendDirection: 'down' },
@@ -96,8 +128,17 @@ const Overview = () => {
 
         <div className="lg:col-span-1 p-6 rounded-xl border border-border bg-card flex flex-col">
           <h3 className="font-semibold mb-6">Activity & Throughput</h3>
-          <div className="flex-1 min-h-[250px]">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="flex-1 min-h-[250px] relative">
+            {metrics.activityChart.reduce((sum, item) => sum + (item.commits || 0), 0) === 0 ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-card/50 backdrop-blur-sm rounded-lg border border-dashed border-border p-6 text-center">
+                <Activity size={32} className="text-muted-foreground mb-3 opacity-50" />
+                <p className="text-sm font-medium text-foreground">No recent activity</p>
+                <p className="text-xs text-muted-foreground mt-1 max-w-[250px]">
+                  This repository hasn't had any commits in the last 7 days.
+                </p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={metrics.activityChart} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorCommits" x1="0" y1="0" x2="0" y2="1">
@@ -112,6 +153,7 @@ const Overview = () => {
                 <Area type="monotone" dataKey="commits" stroke="hsl(var(--primary))" fillOpacity={1} fill="url(#colorCommits)" />
               </AreaChart>
             </ResponsiveContainer>
+            )}
           </div>
         </div>
 

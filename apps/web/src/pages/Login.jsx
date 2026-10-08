@@ -89,7 +89,7 @@ const Login = () => {
             <button 
               onClick={handleDemoLogin}
               disabled={isDemoLoading}
-              className="w-full flex items-center justify-center space-x-2 bg-card border border-border hover:bg-muted py-3 px-4 rounded-xl font-medium transition-colors"
+              className="w-full flex items-center justify-center space-x-2 bg-card border border-border hover:bg-muted py-3 px-4 rounded-xl font-medium transition-colors mb-4"
             >
               {isDemoLoading ? (
                 <div className="w-5 h-5 border-2 border-muted-foreground border-t-foreground rounded-full animate-spin"></div>
@@ -100,6 +100,62 @@ const Login = () => {
                 </>
               )}
             </button>
+
+            <div className="pt-4 border-t border-border mt-4">
+              <p className="text-xs text-muted-foreground text-center mb-3">Or paste a public repository URL to analyze instantly</p>
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                const url = e.target.repoUrl.value;
+                if (!url) return;
+                setIsDemoLoading(true);
+                
+                try {
+                  // 1. Log in as demo user to get the JWT cookie
+                  await fetch('http://localhost:3000/api/auth/demo', { method: 'POST', credentials: 'include' });
+                  
+                  // 2. Set the zustand store to trick the frontend router
+                  setUser({
+                    githubId: 'demo-user-123',
+                    username: 'guest_user',
+                    displayName: 'Guest User',
+                    avatarUrl: 'https://github.com/identicons/guest.png'
+                  });
+
+                  // 3. Hit the analyze endpoint to queue it in BullMQ
+                  const res = await fetch('http://localhost:3000/api/repos/analyze', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ repoUrl: url }),
+                    credentials: 'include'
+                  });
+                  const data = await res.json();
+                  
+                  if (data.success) {
+                    navigate(`/${encodeURIComponent(data.owner + '/' + data.repo)}/overview`);
+                  } else {
+                    alert('Failed to analyze repository: ' + data.error);
+                    setIsDemoLoading(false);
+                  }
+                } catch(err) {
+                  console.error(err);
+                  setIsDemoLoading(false);
+                }
+              }} className="flex items-center space-x-2">
+                <input 
+                  type="text" 
+                  name="repoUrl"
+                  placeholder="owner/repo or https://github.com/..." 
+                  className="flex-1 bg-muted border border-border rounded-lg px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                />
+                <button 
+                  type="submit"
+                  disabled={isDemoLoading}
+                  className="bg-primary text-primary-foreground px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
+                >
+                  Analyze
+                </button>
+              </form>
+            </div>
           </div>
         </motion.div>
       </div>
