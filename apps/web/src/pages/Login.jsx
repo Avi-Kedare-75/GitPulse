@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Github, ArrowRight, Activity, SearchCode } from 'lucide-react';
+import { Github, ArrowRight, Activity, Database } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate } from 'react-router-dom';
+import Footer from '../components/Footer.jsx';
 
 const Login = () => {
   const [isDemoLoading, setIsDemoLoading] = useState(false);
+  const [repoInput, setRepoInput] = useState('');
   const { setUser } = useAuthStore();
   const navigate = useNavigate();
 
@@ -19,146 +21,201 @@ const Login = () => {
         avatarUrl: 'https://avatars.githubusercontent.com/u/9919?s=200&v=4'
       });
       navigate('/');
-    }, 1000);
+    }, 700);
+  };
+
+  const handleAnalyze = async (e) => {
+    if (e) e.preventDefault();
+    if (!repoInput.trim()) return;
+    setIsDemoLoading(true);
+    
+    try {
+      await fetch('http://localhost:3000/api/auth/demo', { method: 'POST', credentials: 'include' });
+      
+      setUser({
+        githubId: 'demo-user-123',
+        username: 'guest_user',
+        displayName: 'Guest User',
+        avatarUrl: 'https://github.com/identicons/guest.png'
+      });
+
+      const res = await fetch('http://localhost:3000/api/repos/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoUrl: repoInput }),
+        credentials: 'include'
+      });
+      const data = await res.json();
+      
+      if (data.success) {
+        navigate(`/${encodeURIComponent(data.owner + '/' + data.repo)}/overview`);
+      } else {
+        alert('Failed to analyze repository: ' + (data.error || 'Unknown error'));
+        setIsDemoLoading(false);
+      }
+    } catch(err) {
+      console.error(err);
+      setIsDemoLoading(false);
+    }
   };
 
   return (
-    <div className="min-h-screen bg-background flex">
-      <div className="hidden lg:flex flex-1 flex-col justify-center px-12 relative overflow-hidden bg-card/50">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-primary/10 via-background to-background pointer-events-none"></div>
+    <div className="min-h-screen bg-[#020408] text-foreground flex flex-col justify-between selection:bg-primary selection:text-primary-foreground overflow-x-hidden">
+      {/* 2-Section Split with distinct backgrounds & balanced sizing */}
+      <div className="flex-1 flex flex-col lg:flex-row relative w-full">
         
-        <div className="relative z-10 max-w-xl">
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
-            <div className="flex items-center space-x-3 mb-6">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary via-secondary to-accent shadow-lg shadow-primary/20"></div>
-              <h2 className="text-3xl font-bold font-mono">GitPulse</h2>
-            </div>
-            <h1 className="text-5xl font-bold mb-6 leading-tight text-transparent bg-clip-text bg-gradient-to-r from-foreground to-muted-foreground">
-              Understand your engineering, not just your commits.
-            </h1>
-            <p className="text-xl text-muted-foreground mb-12">
-              Connect your repository and build a living intelligence layer over your codebase, database, and PRs.
-            </p>
+        {/* Left Section: Technical Obsidian Slate with Dot Pattern & Ambient Glow */}
+        <div className="lg:w-[56%] xl:w-[58%] flex flex-col justify-between px-8 sm:px-12 lg:px-16 xl:px-20 py-8 lg:py-12 relative overflow-hidden bg-[#090d16] border-b lg:border-b-0 lg:border-r border-white/10">
+          {/* Subtle Ambient Radial Glow */}
+          <div className="absolute -top-32 -left-32 w-96 h-96 bg-primary/15 rounded-full blur-[130px] pointer-events-none" />
+          <div className="absolute -bottom-32 right-0 w-80 h-80 bg-secondary/10 rounded-full blur-[130px] pointer-events-none" />
+          
+          {/* Subtle Tech Dot Grid Overlay */}
+          <div 
+            className="absolute inset-0 opacity-[0.18] pointer-events-none" 
+            style={{
+              backgroundImage: 'radial-gradient(circle, #94a3b8 1px, transparent 1px)',
+              backgroundSize: '24px 24px'
+            }}
+          />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="p-4 rounded-xl bg-card border border-border shadow-sm flex items-start space-x-4">
-                <div className="p-2 bg-primary/10 text-primary rounded-lg"><Activity size={24} /></div>
-                <div>
-                  <h3 className="font-medium">Engineering Health</h3>
-                  <p className="text-sm text-muted-foreground">Track cycle times, bottlenecks, and review health.</p>
+          {/* Top Logo */}
+          <div className="relative z-10 flex items-center space-x-3 mb-6 lg:mb-0">
+            <img 
+              src="/logo.png" 
+              alt="GitPulse Logo" 
+              className="w-11 h-11 object-contain rounded-xl p-1 bg-[#0b0f19] border border-white/15 shadow-md shadow-primary/10"
+            />
+            <span className="text-2xl lg:text-3xl font-bold font-mono tracking-tight text-foreground">GitPulse</span>
+          </div>
+
+          {/* Center Hero Content */}
+          <div className="relative z-10 my-auto py-6 max-w-xl">
+            <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+              <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-medium mb-5">
+                <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                <span>Next-Gen Engineering Intelligence</span>
+              </div>
+
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold leading-[1.15] tracking-tight text-foreground mb-4">
+                Understand your engineering,{' '}
+                <span className="bg-gradient-to-r from-primary via-orange-400 to-amber-300 bg-clip-text text-transparent">
+                  not just your commits.
+                </span>
+              </h1>
+
+              <p className="text-base sm:text-lg text-muted-foreground leading-relaxed mb-8">
+                Connect your repository to build a living intelligence layer over codebase architecture, database schema drifts, and PR health.
+              </p>
+
+              {/* Feature Cards Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="p-3.5 rounded-xl bg-[#0e1422]/90 border border-white/10 shadow-sm flex items-start space-x-3 hover:border-primary/40 transition-colors">
+                  <div className="p-2 bg-primary/10 text-primary rounded-lg shrink-0">
+                    <Activity size={18} />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-xs text-foreground">Engineering Health</h3>
+                    <p className="text-[11px] text-muted-foreground mt-0.5 leading-normal">Track cycle times, bottlenecks, and review latency.</p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#0e1422]/90 border border-white/10 shadow-sm flex items-start space-x-3 hover:border-primary/40 transition-colors">
+                  <div className="p-2 bg-secondary/10 text-secondary rounded-lg shrink-0">
+                    <Database size={18} />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-xs text-foreground">Database Architecture</h3>
+                    <p className="text-[11px] text-muted-foreground mt-0.5 leading-normal">Live schema visualizer, model relations & request flow.</p>
+                  </div>
                 </div>
               </div>
-              <div className="p-4 rounded-xl bg-card border border-border shadow-sm flex items-start space-x-4">
-                <div className="p-2 bg-secondary/10 text-secondary rounded-lg"><SearchCode size={24} /></div>
-                <div>
-                  <h3 className="font-medium">Codebase Explorer</h3>
-                  <p className="text-sm text-muted-foreground">Visualize dependency graphs and find hotspots.</p>
-                </div>
+            </motion.div>
+          </div>
+        </div>
+
+        {/* Right Section: Deep Pitch Obsidian Background with Elevated Auth Card */}
+        <div className="lg:w-[44%] xl:w-[42%] flex flex-col justify-center items-center px-6 sm:px-10 lg:px-14 py-10 lg:py-14 bg-[#020408] relative z-10">
+          <motion.div 
+            className="w-full max-w-[420px] p-7 sm:p-9 rounded-2xl bg-[#0c101a]/95 border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.8)] relative overflow-hidden backdrop-blur-sm"
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.4 }}
+          >
+            {/* Subtle card top glow line */}
+            <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-primary/50 to-transparent" />
+
+            <div className="text-center mb-6">
+              <h3 className="text-2xl font-bold mb-1.5 text-foreground tracking-tight">Welcome Back</h3>
+              <p className="text-xs text-muted-foreground">Sign in to continue to GitPulse</p>
+            </div>
+
+            <div className="space-y-4">
+              {/* GitHub Login Button */}
+              <a 
+                href="http://localhost:3000/api/auth/github" 
+                className="w-full flex items-center justify-center space-x-2.5 bg-foreground text-background hover:bg-white/90 py-2.5 px-4 rounded-xl font-semibold text-xs tracking-wide transition-colors shadow-sm active:scale-[0.99]"
+              >
+                <Github size={16} />
+                <span>Continue with GitHub</span>
+              </a>
+              
+              {/* Divider */}
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-border/80"></div>
+                <span className="flex-shrink-0 mx-3 text-muted-foreground text-[10px] uppercase tracking-wider font-semibold">or</span>
+                <div className="flex-grow border-t border-border/80"></div>
+              </div>
+
+              {/* Try Demo Workspace */}
+              <button 
+                onClick={handleDemoLogin}
+                disabled={isDemoLoading}
+                className="w-full flex items-center justify-center space-x-2 bg-[#121826] border border-border/80 hover:bg-[#182032] py-2.5 px-4 rounded-xl font-medium text-xs transition-colors text-foreground group"
+              >
+                {isDemoLoading ? (
+                  <div className="w-4 h-4 border-2 border-muted-foreground border-t-foreground rounded-full animate-spin"></div>
+                ) : (
+                  <>
+                    <span>Try Demo Workspace</span>
+                    <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform text-primary" />
+                  </>
+                )}
+              </button>
+
+              {/* Direct Public Repo Analysis */}
+              <div className="pt-4 border-t border-white/5 mt-4 space-y-2">
+                <p className="text-[11px] text-muted-foreground text-center">
+                  Or paste a public repository URL to analyze instantly
+                </p>
+                <form onSubmit={handleAnalyze} className="flex items-center space-x-2">
+                  <input 
+                    type="text" 
+                    value={repoInput}
+                    onChange={(e) => setRepoInput(e.target.value)}
+                    placeholder="owner/repo or https://github.com/..." 
+                    className="flex-1 bg-[#121826] border border-border/80 rounded-lg px-3 py-2 text-xs text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-mono"
+                  />
+                  <button 
+                    type="submit"
+                    disabled={isDemoLoading || !repoInput.trim()}
+                    className="bg-primary hover:bg-primary/90 text-primary-foreground px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 shrink-0"
+                  >
+                    {isDemoLoading ? (
+                      <div className="w-3.5 h-3.5 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin"></div>
+                    ) : (
+                      'Analyze'
+                    )}
+                  </button>
+                </form>
               </div>
             </div>
           </motion.div>
         </div>
       </div>
 
-      <div className="flex-1 flex flex-col justify-center items-center p-8 bg-background relative z-10 shadow-2xl">
-        <motion.div 
-          className="w-full max-w-md p-8 rounded-2xl bg-card border border-border shadow-xl relative overflow-hidden"
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.4 }}
-        >
-          <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary via-secondary to-accent"></div>
-          
-          <div className="text-center mb-8">
-            <h3 className="text-2xl font-semibold mb-2">Welcome Back</h3>
-            <p className="text-muted-foreground">Sign in to continue to GitPulse</p>
-          </div>
-
-          <div className="space-y-4">
-            <a href="http://localhost:3000/api/auth/github" className="w-full flex items-center justify-center space-x-2 bg-foreground text-background hover:bg-muted-foreground py-3 px-4 rounded-xl font-medium transition-colors">
-              <Github size={20} />
-              <span>Continue with GitHub</span>
-            </a>
-            
-            <div className="relative flex items-center py-2">
-              <div className="flex-grow border-t border-border"></div>
-              <span className="flex-shrink-0 mx-4 text-muted-foreground text-sm">or</span>
-              <div className="flex-grow border-t border-border"></div>
-            </div>
-
-            <button 
-              onClick={handleDemoLogin}
-              disabled={isDemoLoading}
-              className="w-full flex items-center justify-center space-x-2 bg-card border border-border hover:bg-muted py-3 px-4 rounded-xl font-medium transition-colors mb-4"
-            >
-              {isDemoLoading ? (
-                <div className="w-5 h-5 border-2 border-muted-foreground border-t-foreground rounded-full animate-spin"></div>
-              ) : (
-                <>
-                  <span>Try Demo Workspace</span>
-                  <ArrowRight size={18} />
-                </>
-              )}
-            </button>
-
-            <div className="pt-4 border-t border-border mt-4">
-              <p className="text-xs text-muted-foreground text-center mb-3">Or paste a public repository URL to analyze instantly</p>
-              <form onSubmit={async (e) => {
-                e.preventDefault();
-                const url = e.target.repoUrl.value;
-                if (!url) return;
-                setIsDemoLoading(true);
-                
-                try {
-                  // 1. Log in as demo user to get the JWT cookie
-                  await fetch('http://localhost:3000/api/auth/demo', { method: 'POST', credentials: 'include' });
-                  
-                  // 2. Set the zustand store to trick the frontend router
-                  setUser({
-                    githubId: 'demo-user-123',
-                    username: 'guest_user',
-                    displayName: 'Guest User',
-                    avatarUrl: 'https://github.com/identicons/guest.png'
-                  });
-
-                  // 3. Hit the analyze endpoint to queue it in BullMQ
-                  const res = await fetch('http://localhost:3000/api/repos/analyze', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ repoUrl: url }),
-                    credentials: 'include'
-                  });
-                  const data = await res.json();
-                  
-                  if (data.success) {
-                    navigate(`/${encodeURIComponent(data.owner + '/' + data.repo)}/overview`);
-                  } else {
-                    alert('Failed to analyze repository: ' + data.error);
-                    setIsDemoLoading(false);
-                  }
-                } catch(err) {
-                  console.error(err);
-                  setIsDemoLoading(false);
-                }
-              }} className="flex items-center space-x-2">
-                <input 
-                  type="text" 
-                  name="repoUrl"
-                  placeholder="owner/repo or https://github.com/..." 
-                  className="flex-1 bg-muted border border-border rounded-lg px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-                />
-                <button 
-                  type="submit"
-                  disabled={isDemoLoading}
-                  className="bg-primary text-primary-foreground px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
-                >
-                  Analyze
-                </button>
-              </form>
-            </div>
-          </div>
-        </motion.div>
-      </div>
+      {/* Clean Footer with Avi Kedare Attribution */}
+      <Footer />
     </div>
   );
 };

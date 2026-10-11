@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Outlet, NavLink, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
-import { LogOut, LayoutDashboard, GitBranch, Database, Boxes, BrainCircuit, RefreshCw, PackageSearch } from 'lucide-react';
+import { LogOut, LayoutDashboard, GitBranch, Database, Boxes, BrainCircuit, RefreshCw, PackageSearch, Github, Activity } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { io } from 'socket.io-client';
 
@@ -51,9 +51,11 @@ const AppShell = () => {
   return (
     <div className="min-h-screen bg-background flex">
       <aside className="w-64 border-r border-border bg-card flex flex-col">
-        <div className="p-4 border-b border-border flex items-center space-x-2">
-          <div className="w-8 h-8 rounded bg-gradient-to-br from-primary via-secondary to-accent"></div>
-          <span className="text-xl font-bold font-mono">GitPulse</span>
+        <div className="p-4 border-b border-border flex items-center justify-between">
+          <div className="flex items-center space-x-2.5">
+            <img src="/logo.png" alt="GitPulse" className="w-7 h-7 rounded-md object-contain bg-background border border-border" />
+            <span className="text-lg font-bold font-mono tracking-tight text-foreground">GitPulse</span>
+          </div>
         </div>
         
         <nav className="flex-1 p-4 space-y-2">
@@ -100,11 +102,36 @@ const AppShell = () => {
             <span>Log out</span>
           </button>
         </div>
+
+        <div className="px-4 py-3 border-t border-border/60 bg-muted/20 text-xs text-muted-foreground flex items-center justify-between">
+          <div className="flex items-center space-x-1.5 truncate">
+            <span>By</span>
+            <a 
+              href="https://github.com/Avi-Kedare-75" 
+              target="_blank" 
+              rel="noopener noreferrer"
+              className="font-medium text-foreground hover:text-primary transition-colors truncate"
+            >
+              Avi Kedare
+            </a>
+          </div>
+          <a 
+            href="https://github.com/Avi-Kedare-75" 
+            target="_blank" 
+            rel="noopener noreferrer"
+            title="GitHub: Avi Kedare"
+            className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0"
+          >
+            <Github size={14} />
+          </a>
+        </div>
       </aside>
 
       <main className="flex-1 flex flex-col h-screen overflow-hidden">
         <header className="h-16 border-b border-border bg-background/80 backdrop-blur flex items-center px-6 shrink-0 justify-between">
-          <h1 className="text-lg font-semibold capitalize">{window.location.pathname.split('/').pop() || 'Dashboard'}</h1>
+          <h1 className="text-base font-semibold capitalize text-foreground">
+            {window.location.pathname === '/' ? 'Repositories' : (window.location.pathname.split('/').pop() || 'Dashboard')}
+          </h1>
           
           <div className="flex items-center space-x-4">
             {liveEvent && (
@@ -119,8 +146,43 @@ const AppShell = () => {
             </div>
           </div>
         </header>
-        <div className="flex-1 overflow-auto p-6">
-          <Outlet />
+
+        {/* Unobstructed, natural scroll container: footer is at the very bottom of the document flow */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="min-h-full flex flex-col justify-between p-6 pb-8 max-w-7xl mx-auto">
+            <div className="flex-1">
+              <Outlet />
+            </div>
+
+            {/* Bottom Footer - in normal flow, will NEVER float or overlap repository cards */}
+            <footer className="mt-16 pt-6 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between text-xs text-muted-foreground gap-3 shrink-0">
+              <div className="flex items-center space-x-2">
+                <span className="font-semibold text-foreground font-mono">GitPulse</span>
+                <span>•</span>
+                <span>Living Intelligence Layer</span>
+              </div>
+              <div className="flex items-center space-x-2">
+                <span>Developed by</span>
+                <a 
+                  href="https://github.com/Avi-Kedare-75" 
+                  target="_blank" 
+                  rel="noopener noreferrer"
+                  className="font-medium text-foreground hover:text-primary transition-colors underline decoration-border hover:decoration-primary underline-offset-4"
+                >
+                  Avi Kedare
+                </a>
+                <a 
+                  href="https://github.com/Avi-Kedare-75" 
+                  target="_blank" 
+                  rel="noopener noreferrer"
+                  title="GitHub: Avi Kedare"
+                  className="text-muted-foreground hover:text-foreground transition-colors ml-1"
+                >
+                  <Github size={14} />
+                </a>
+              </div>
+            </footer>
+          </div>
         </div>
       </main>
     </div>

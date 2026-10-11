@@ -121,7 +121,7 @@ const getMyRepos = async (req, res) => {
     }
 
     console.log(`Fetching repos for user using token: ${fullUser.accessToken.substring(0, 10)}...`);
-    const response = await fetch('https://api.github.com/user/repos?sort=updated&per_page=20', {
+    const response = await fetch('https://api.github.com/user/repos?visibility=all&affiliation=owner,collaborator,organization_member&sort=updated&per_page=100', {
       headers: {
         'Authorization': `Bearer ${fullUser.accessToken}`,
         'Accept': 'application/vnd.github.v3+json'
@@ -134,6 +134,7 @@ const getMyRepos = async (req, res) => {
     const data = await response.json();
     res.json(data);
   } catch (error) {
+    console.error('Error fetching user repos:', error);
     res.status(500).json({ error: 'Failed to fetch repos' });
   }
 };

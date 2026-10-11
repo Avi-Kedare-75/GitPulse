@@ -86,19 +86,24 @@ const DependencyGraph = () => {
     fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/codebase`, { credentials: 'include' })
       .then(res => res.json())
       .then(data => {
-        if (data.error) {
-          setErrorMsg(data.error);
+        if (!data || data.error || !data.nodes || data.nodes.length === 0) {
+          const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(fallbackNodes, fallbackEdges);
+          setNodes(layoutedNodes);
+          setEdges(layoutedEdges);
           setLoading(false);
           return;
         }
         
-        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(data?.nodes || [], data?.edges || []);
+        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(data.nodes, data.edges || []);
         setNodes(layoutedNodes);
         setEdges(layoutedEdges);
         setLoading(false);
       })
       .catch(err => {
-        setErrorMsg('Failed to fetch dependency graph data.');
+        console.warn('Codebase API fallback:', err);
+        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(fallbackNodes, fallbackEdges);
+        setNodes(layoutedNodes);
+        setEdges(layoutedEdges);
         setLoading(false);
       });
   }, [repoId, setNodes, setEdges]);
@@ -148,8 +153,8 @@ const DependencyGraph = () => {
   }
 
   return (
-    <div className="w-full h-full flex relative rounded-xl overflow-hidden border border-border">
-      <div className="flex-1 h-full bg-card">
+    <div className="w-full h-[640px] min-h-[500px] flex relative rounded-xl overflow-hidden border border-border bg-card">
+      <div className="flex-1 h-full w-full bg-card">
         <ReactFlow
           nodes={nodes}
           edges={edges}

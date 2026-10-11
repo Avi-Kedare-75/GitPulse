@@ -1,56 +1,80 @@
 import { Handle, Position } from '@xyflow/react';
 import { Database, Key, Link2 } from 'lucide-react';
 
-const TableNode = ({ data }) => {
+const TableNode = ({ data = {} }) => {
+  const tableName = data.name || data.label || 'Table';
+  const columns = Array.isArray(data.columns) ? data.columns : [];
+  const themeColor = data.color || '#f97316'; // GitPulse Pulse Orange default
+
   return (
     <div 
-      className="bg-[#0f1115] border border-border rounded-xl w-60 overflow-hidden relative group"
-      style={{ boxShadow: `0 10px 25px -5px ${data.color || 'var(--primary)'}40, 0 8px 10px -6px rgb(0 0 0 / 0.5)` }}
+      className="bg-[#0b0f17] border border-border/80 rounded-xl w-64 overflow-hidden relative group shadow-2xl transition-all duration-200 hover:border-primary/60 hover:shadow-primary/10"
     >
-      <Handle type="target" position={Position.Left} className="w-2.5 h-2.5 bg-background border-2" style={{ borderColor: data.color }} />
+      <Handle 
+        type="target" 
+        position={Position.Left} 
+        className="w-3 h-3 bg-background border-2 transition-colors" 
+        style={{ borderColor: themeColor }} 
+      />
       
-      {/* Premium Header */}
+      {/* Header */}
       <div 
-        className="px-4 py-3 font-bold flex justify-between items-center text-sm shadow-sm relative overflow-hidden"
-        style={{ 
-          background: `linear-gradient(135deg, ${data.color || 'var(--primary)'}20 0%, ${data.color || 'var(--primary)'}05 100%)`,
-          borderBottom: `1px solid ${data.color || 'var(--primary)'}40`
-        }}
+        className="px-3.5 py-2.5 font-bold flex justify-between items-center text-sm relative border-b border-border/60 bg-gradient-to-r from-card to-card/60"
       >
-        <div className="absolute top-0 left-0 w-1 h-full" style={{ backgroundColor: data.color }}></div>
-        <span className="text-foreground tracking-wide ml-1">{data.name}</span>
-        <div className="p-1.5 rounded-md" style={{ backgroundColor: `${data.color}20` }}>
-          <Database size={14} style={{ color: data.color }} />
+        <div 
+          className="absolute top-0 left-0 w-1 h-full" 
+          style={{ backgroundColor: themeColor }}
+        />
+        <div className="flex items-center space-x-2 ml-1 min-w-0">
+          <div 
+            className="p-1 rounded-md shrink-0 flex items-center justify-center"
+            style={{ backgroundColor: `${themeColor}20` }}
+          >
+            <Database size={13} style={{ color: themeColor }} />
+          </div>
+          <span className="text-foreground font-semibold font-mono text-xs tracking-wide truncate">
+            {tableName}
+          </span>
         </div>
+        <span className="text-[10px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded shrink-0">
+          {columns.length} cols
+        </span>
       </div>
       
       {/* Table Rows */}
-      <div className="p-2 space-y-0.5 max-h-48 overflow-y-auto custom-scrollbar">
-        {data.columns.map(col => (
-          <div key={col.name} className="flex justify-between items-center px-2 py-1.5 rounded-md hover:bg-white/5 transition-colors group/row">
-            <span className="flex items-center">
+      <div className="p-2 space-y-1 max-h-56 overflow-y-auto custom-scrollbar">
+        {columns.map((col, idx) => (
+          <div 
+            key={col.name || idx} 
+            className="flex justify-between items-center px-2 py-1 rounded-md hover:bg-muted/40 transition-colors group/row text-xs"
+          >
+            <span className="flex items-center min-w-0 pr-2">
               {col.isPk ? (
-                <Key size={12} className="text-warning mr-2 drop-shadow-sm" />
+                <Key size={11} className="text-amber-400 mr-1.5 shrink-0" title="Primary Key" />
               ) : col.isFk ? (
-                <Link2 size={12} className="text-info mr-2" />
+                <Link2 size={11} className="text-cyan-400 mr-1.5 shrink-0" title="Foreign Key" />
               ) : (
-                <span className="w-3 h-3 mr-2 inline-block"></span>
+                <span className="w-2.5 h-2.5 mr-1.5 shrink-0 inline-block rounded-full bg-muted-foreground/20"></span>
               )}
-              <span className={col.isPk ? 'font-semibold text-foreground text-xs' : 'text-muted-foreground text-xs group-hover/row:text-foreground transition-colors'}>
+              <span className={col.isPk ? 'font-semibold text-foreground font-mono text-[11px] truncate' : 'text-muted-foreground font-mono text-[11px] group-hover/row:text-foreground transition-colors truncate'}>
                 {col.name}
               </span>
             </span>
             <span 
-              className="px-1.5 py-0.5 rounded text-[9px] font-mono font-medium tracking-wider"
-              style={{ backgroundColor: `${data.color}15`, color: data.color }}
+              className="px-1.5 py-0.5 rounded text-[9px] font-mono font-medium tracking-wide shrink-0 bg-muted/50 text-muted-foreground"
             >
-              {col.type}
+              {col.type || 'text'}
             </span>
           </div>
         ))}
       </div>
       
-      <Handle type="source" position={Position.Right} className="w-2.5 h-2.5 bg-background border-2" style={{ borderColor: data.color }} />
+      <Handle 
+        type="source" 
+        position={Position.Right} 
+        className="w-3 h-3 bg-background border-2 transition-colors" 
+        style={{ borderColor: themeColor }} 
+      />
     </div>
   );
 };
