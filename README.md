@@ -20,7 +20,7 @@ Transform any GitHub repository into living architecture diagrams, multi-databas
 <br/>
 
 <p align="center">
-  <img src="./assets/screenshots/overview.png" alt="GitPulse Engineering Intelligence Overview Dashboard" width="100%" />
+  <img src="./assets/screenshots/login.png" alt="GitPulse Modern Login & Demo Onboarding" width="100%" />
 </p>
 
 </div>
@@ -41,75 +41,43 @@ Modern software repositories grow fast. As dependencies multiply, teams change, 
 
 ## ✨ Key Features & Visual Walkthrough
 
-### 📊 1. Comprehensive Engineering Dashboard & Real Health Scores
-Get instant visibility into PR cycle time, review turnaround, stale PR alerts, and weekly commit throughput without manual configuration.
-
-<p align="center">
-  <img src="./assets/screenshots/overview.png" alt="Engineering Health & Telemetry Dashboard" width="100%" />
-</p>
-
-- **Dynamic Health Scoring**: Computed from real repository commit frequency and dependency vulnerability posture.
-- **Velocity Metrics**: Track cycle times, review duration, and PR SLAs.
-
----
-
-### 🧠 2. Living Architecture & Codebase Map
-Visually explore full-stack service boundaries, client routes, API controllers, and database nodes with automated DAG graph layout.
-
-<p align="center">
-  <img src="./assets/screenshots/codebase.png" alt="Interactive ReactFlow Architecture Graph" width="100%" />
-</p>
-
-- **Interactive Canvas**: Drag, zoom, and inspect file nodes built with **ReactFlow** and **Dagre** layout engine.
-- **Directional Dependency Flows**: Trace pathways from presentation components to controllers, schemas, and worker processors.
-- **Hotspot Risk Matrix**: Pinpoint high-churn, complex files before they lead to regressions.
-
----
-
-### 🗄️ 3. Multi-Database Architecture & ER Schema Extraction
-Automatically discover and visualize document schemas, relational models, and caching layers directly from source manifests.
-
-<p align="center">
-  <img src="./assets/screenshots/database.png" alt="Multi-Database ER Schema Visualizer" width="100%" />
-</p>
-
-- **Unified Multi-Engine Topology**: Inspect MongoDB (Mongoose collections), Redis namespaces, and SQL tables side-by-side.
-- **Live Field Traceability**: Discover collection attributes, field types, indexes, and entity relations automatically.
-
----
-
-### 📦 4. Package Security & Semver Drift Audit
-Keep your dependency tree compliant and safe with automated vulnerability discovery.
-
-<p align="center">
-  <img src="./assets/screenshots/dependencies.png" alt="Dependency Vulnerability and Semver Drift Audit" width="100%" />
-</p>
-
-- **Vulnerability Breakdown**: Immediate CVE threat categorization across production and development dependencies.
-- **Semver Lag Tracking**: Visual indicator of outdated versions and available security updates.
-
----
-
-### 🤖 5. Context-Aware AI Assistant (Cloud + Local Llama 3)
-Ask complex architectural, schema, or refactoring questions and receive answers backed by persistent MongoDB memory.
-
-<p align="center">
-  <img src="./assets/screenshots/ai-insights.png" alt="GitPulse AI Assistant with Llama 3" width="100%" />
-</p>
-
-- **Dual-Tier Execution**: Primary Google Gemini Flash with automatic failover to local **Ollama Llama 3** when cloud quotas expire (HTTP 429).
-- **Persistent Chat History**: All messages saved to MongoDB and rehydrated upon reload.
-- **Zero-Latency Guardrails**: Built-in pre-filter intercepts off-topic math (`2+2`) and generic trivia in **< 15ms**, saving compute.
-- **Prompt Suggestions**: Clickable engineering chips (`Tech Stack`, `Database Models`, `Code Hotspots`) for rapid queries.
-
----
-
-### 🔐 6. Frictionless Onboarding & Demo Workspace
-Explore with one click without needing to configure personal GitHub tokens.
+### 🔐 1. Frictionless Onboarding & Demo Workspace
+Get started instantly with secure GitHub OAuth authentication, paste any public repository URL for immediate analysis, or explore with zero configuration via the interactive demo workspace.
 
 <p align="center">
   <img src="./assets/screenshots/login.png" alt="GitPulse Modern Login & Demo Onboarding" width="100%" />
 </p>
+
+- **GitHub OAuth Integration**: Seamless single-sign-on connecting your organization and private repositories.
+- **One-Click Demo Exploration**: Test drive the full analytics suite with pre-populated repository data.
+- **Direct Repo Ingestion**: Analyze any public GitHub repository directly from the URL input.
+
+---
+
+### 📊 2. Comprehensive Engineering Dashboard & Real Health Scores
+Get instant visibility into PR cycle time, review turnaround, stale PR alerts, weekly commit throughput, and multi-dimensional engineering health scores.
+
+<p align="center">
+  <img src="./assets/screenshots/overview.png" alt="GitPulse Engineering Health & Telemetry Dashboard" width="100%" />
+</p>
+
+- **Dynamic Health Scoring**: Holistic aggregate health score calculated across activity velocity, PR throughput, review turnaround, codebase stability, issue resolution, and release cadence.
+- **Velocity Metrics**: Instant tracking for PR cycle times, review duration, stale PR counts, and release velocity.
+- **Activity & Throughput**: 7-day rolling commit volume and pull request velocity curves.
+
+---
+
+### 🗄️ 3. Multi-Database Architecture & Live ER Schema Extraction
+Automatically discover and visualize document schemas, relational models, and caching layers directly from source manifests with interactive DAG nodes.
+
+<p align="center">
+  <img src="./assets/screenshots/database.png" alt="GitPulse Multi-Database ER Schema Visualizer" width="100%" />
+</p>
+
+- **Unified Multi-Engine Topology**: Inspect MongoDB (Mongoose collections), Redis namespaces, and data pipelines side-by-side with live synchronization.
+- **Interactive ER Diagrams**: Live relational entity-relationship mapping across models (`User` ➔ `Repository` ➔ `Analysis` / `CommitSnap`).
+- **Live Field & Model Traceability**: Discover collection attributes, field types, indexes, and entity relations automatically extracted from Mongoose schema definitions.
+- **Telemetry & Engine Sync**: Real-time tracking of active entities, relational link counts, and persistence synchronization state.
 
 ---
 
