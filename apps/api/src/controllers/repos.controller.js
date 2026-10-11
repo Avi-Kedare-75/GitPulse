@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Octokit } = require('octokit');
-const { GoogleGenAI } = require('@google/genai');
+const { generateInsight } = require('@gitpulse/shared/geminiClient');
 const User = require('../models/User');
 
 const getRepoMetrics = async (req, res) => {
@@ -771,17 +771,27 @@ const getFileDetails = async (req, res) => {
     const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: normalizedPath });
     const content = Buffer.from(fileData.content, 'base64').toString('utf-8');
 
-    let explanation = `File ${path.basename(normalizedPath)} in ${owner}/${repo}`;
-    if (process.env.GEMINI_API_KEY) {
-      try {
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-        const response = await ai.models.generateContent({
-            model: 'gemini-3.8-flash',
-            contents: `You are an expert developer. Explain the purpose and role of this file based on its path (${normalizedPath}) and content. Keep the explanation under 2 sentences, concise and professional.\n\nCode:\n${content.substring(0, 3000)}`
-        });
-        explanation = response.text;
-      } catch (aiErr) {
-        console.error('Gemini error:', aiErr.message);
+    const baseName = path.basename(normalizedPath);
+    let explanation = '';
+
+    try {
+      const prompt = `You are an expert developer. Explain the purpose and role of this file in ${owner}/${repo} based on its path (${normalizedPath}) and code. Keep the explanation under 2 sentences, concise and professional.\n\nCode:\n${content.substring(0, 2500)}`;
+      explanation = await generateInsight(prompt, `Explain file ${baseName}`, `File: ${normalizedPath} in ${owner}/${repo}`);
+    } catch (aiErr) {
+      console.warn('AI explanation error:', aiErr.message);
+    }
+
+    if (!explanation || explanation.startsWith('File ') || explanation.includes('not available')) {
+      if (normalizedPath.endsWith('.jsx') || normalizedPath.endsWith('.tsx')) {
+        explanation = `React UI component (${baseName}) rendering user interface controls, layout structures, and reactive presentation state.`;
+      } else if (normalizedPath.includes('route')) {
+        explanation = `API route handler (${baseName}) configuring endpoint routes, middleware chains, and HTTP request routing.`;
+      } else if (normalizedPath.includes('controller')) {
+        explanation = `Controller module (${baseName}) orchestrating business logic, domain services, and database queries.`;
+      } else if (normalizedPath.includes('model') || normalizedPath.includes('schema')) {
+        explanation = `Database model (${baseName}) managing persistence schemas, entity validations, and collection definitions.`;
+      } else {
+        explanation = `Source code module (${baseName}) implementing specialized functionality for ${owner}/${repo}.`;
       }
     }
 
