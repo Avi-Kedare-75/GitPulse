@@ -3,10 +3,13 @@ const { Queue } = require('bullmq');
 
 const connection = {
   host: process.env.REDIS_HOST || 'localhost',
-  port: parseInt(process.env.REDIS_PORT || '6379')
+  port: parseInt(process.env.REDIS_PORT || '6379'),
+  maxRetriesPerRequest: null,
+  retryStrategy: () => null
 };
 
 const syncQueue = new Queue('repository-sync', { connection });
+syncQueue.on('error', () => { /* Suppress unhandled ECONNREFUSED when Redis is down */ });
 
 const verifyGitHubWebhook = (req, res, next) => {
   const signature = req.headers['x-hub-signature-256'];

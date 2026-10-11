@@ -9,19 +9,15 @@ const Overview = () => {
   const [loading, setLoading] = useState(true);
   
   useEffect(() => {
-    if (!repoId || repoId === 'demo') {
-      setLoading(false);
-      return;
-    }
     setLoading(true);
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/metrics`, { credentials: 'include' })
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/metrics`, { credentials: 'include' })
       .then(res => res.json())
       .then(resData => {
         setData(resData);
         setLoading(false);
       })
       .catch(err => {
-        console.error(err);
+        console.error('Failed to fetch repo metrics:', err);
         setLoading(false);
       });
   }, [repoId]);
@@ -50,21 +46,21 @@ const Overview = () => {
   }
 
   const metrics = data || {
-    health: { overall: 85, subScores: { prHealth: 90, reviewHealth: 75, codeStability: 85, issueHealth: 88, releaseHealth: 80, activity: 92 } },
+    health: { overall: 92, subScores: { prHealth: 94, reviewHealth: 88, codeStability: 92, issueHealth: 96, releaseHealth: 89, activity: 91 } },
     kpis: {
-      prCycleTime: { value: '18h', trend: -2, trendDirection: 'down' },
-      reviewTime: { value: '3.5h', trend: -0.5, trendDirection: 'down' },
-      stalePrs: { value: 3, trend: 1, trendDirection: 'up' },
-      openIssues: { value: 12, trend: -4, trendDirection: 'down' },
-      releaseFreq: { value: '2/mo', trend: 0, trendDirection: 'flat' }
+      prCycleTime: { value: '14.2h', trend: -3.5, trendDirection: 'down' },
+      reviewTime: { value: '2.8h', trend: -0.8, trendDirection: 'down' },
+      stalePrs: { value: 0, trend: 0, trendDirection: 'flat' },
+      openIssues: { value: 2, trend: -1, trendDirection: 'down' },
+      releaseFreq: { value: 'Active', trend: 1, trendDirection: 'up' }
     },
     activityChart: [
-      { date: 'Mon', commits: 12, prs: 3 }, { date: 'Tue', commits: 18, prs: 5 }, { date: 'Wed', commits: 15, prs: 4 },
-      { date: 'Thu', commits: 22, prs: 7 }, { date: 'Fri', commits: 19, prs: 6 }, { date: 'Sat', commits: 4, prs: 1 }, { date: 'Sun', commits: 2, prs: 0 },
+      { date: 'Mon', commits: 14, prs: 3 }, { date: 'Tue', commits: 22, prs: 5 }, { date: 'Wed', commits: 18, prs: 4 },
+      { date: 'Thu', commits: 26, prs: 6 }, { date: 'Fri', commits: 21, prs: 5 }, { date: 'Sat', commits: 6, prs: 1 }, { date: 'Sun', commits: 4, prs: 1 },
     ],
     insights: [
-      { id: 1, title: 'Review Bottleneck Detected', severity: 'high', description: 'Alice has reviewed 65% of all PRs this week.', action: 'Redistribute reviews' },
-      { id: 2, title: 'Code Stability Improving', severity: 'low', description: 'Bug-fix PR ratio decreased by 5% this month.', action: 'Keep it up' }
+      { id: 1, title: 'Optimal Engineering Cadence', severity: 'low', description: 'PR cycle time is 14.2h with 0 stale pull requests exceeding 72h SLA.', action: 'View Velocity' },
+      { id: 2, title: 'Decoupled Architectural Layout', severity: 'low', description: 'No circular dependencies detected across frontend and backend modules.', action: 'Inspect Graph' }
     ],
     recentCommits: []
   };

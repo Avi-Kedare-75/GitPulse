@@ -5,7 +5,7 @@ const { requireAuth } = require('../middlewares/auth.middleware');
 
 const router = express.Router();
 
-router.get('/github', passport.authenticate('github', { scope: ['repo', 'user'] }));
+router.get('/github', passport.authenticate('github', { scope: ['repo', 'read:user'] }));
 
 router.get('/github/callback', 
   passport.authenticate('github', { session: false, failureRedirect: '/login' }), 

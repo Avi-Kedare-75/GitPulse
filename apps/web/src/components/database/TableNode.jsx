@@ -36,9 +36,19 @@ const TableNode = ({ data = {} }) => {
             {tableName}
           </span>
         </div>
-        <span className="text-[10px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded shrink-0">
-          {columns.length} cols
-        </span>
+        <div className="flex items-center space-x-1.5 shrink-0">
+          {data.badge && (
+            <span 
+              className="text-[9px] font-mono px-1.5 py-0.5 rounded font-semibold tracking-wider"
+              style={{ backgroundColor: `${themeColor}22`, color: themeColor }}
+            >
+              {data.badge}
+            </span>
+          )}
+          <span className="text-[10px] font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.5 rounded shrink-0">
+            {columns.length} {data.unit || 'cols'}
+          </span>
+        </div>
       </div>
       
       {/* Table Rows */}

@@ -6,7 +6,6 @@ import { Search, FolderGit2, ArrowRight, Sparkles, Terminal, Lock, Globe, Info }
 const Dashboard = () => {
   const [analyzing, setAnalyzing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [visibilityFilter, setVisibilityFilter] = useState('all'); // 'all' | 'public' | 'private'
   const [repos, setRepos] = useState([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
@@ -31,19 +30,11 @@ const Dashboard = () => {
       });
   }, []);
 
-  const publicCount = repos.filter(r => !r.private).length;
-  const privateCount = repos.filter(r => !!r.private).length;
-
   const filteredRepos = repos.filter(repo => {
     const query = searchQuery.toLowerCase();
-    const matchesSearch = repo.name.toLowerCase().includes(query) || 
+    return repo.name.toLowerCase().includes(query) || 
            (repo.owner?.login || '').toLowerCase().includes(query) ||
            (repo.language || '').toLowerCase().includes(query);
-    
-    if (!matchesSearch) return false;
-    if (visibilityFilter === 'public') return !repo.private;
-    if (visibilityFilter === 'private') return !!repo.private;
-    return true;
   });
 
   const getLanguageColor = (lang) => {
@@ -93,43 +84,8 @@ const Dashboard = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search repositories by name or language..."
-              className="w-full bg-card border border-border rounded-xl pl-10 pr-4 py-2 text-xs text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all font-mono"
+              className="w-full bg-card border border-border rounded-xl pl-10 pr-4 py-2.5 text-xs text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all font-mono"
             />
-          </div>
-
-          <div className="flex items-center p-1 rounded-xl bg-card border border-border shrink-0 self-start sm:self-auto">
-            <button
-              onClick={() => setVisibilityFilter('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                visibilityFilter === 'all'
-                  ? 'bg-primary/10 text-primary font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              All ({repos.length})
-            </button>
-            <button
-              onClick={() => setVisibilityFilter('public')}
-              className={`flex items-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                visibilityFilter === 'public'
-                  ? 'bg-primary/10 text-primary font-semibold'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Globe size={12} className="mr-1.5" />
-              Public ({publicCount})
-            </button>
-            <button
-              onClick={() => setVisibilityFilter('private')}
-              className={`flex items-center px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                visibilityFilter === 'private'
-                  ? 'bg-amber-500/10 text-amber-400 font-semibold border border-amber-500/20'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Lock size={12} className="mr-1.5 text-amber-400" />
-              Private ({privateCount})
-            </button>
           </div>
         </div>
       )}

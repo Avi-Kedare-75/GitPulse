@@ -11,17 +11,20 @@ const Login = () => {
   const { setUser } = useAuthStore();
   const navigate = useNavigate();
 
-  const handleDemoLogin = () => {
+  const handleDemoLogin = async () => {
     setIsDemoLoading(true);
-    setTimeout(() => {
-      setUser({
-        githubId: 'demo-123',
-        username: 'demo_user',
-        displayName: 'Demo User',
-        avatarUrl: 'https://avatars.githubusercontent.com/u/9919?s=200&v=4'
-      });
-      navigate('/');
-    }, 700);
+    try {
+      await fetch('http://localhost:3000/api/auth/demo', { method: 'POST', credentials: 'include' });
+    } catch(err) {
+      console.warn('Demo session init:', err);
+    }
+    setUser({
+      githubId: 'demo-user-123',
+      username: 'demo_user',
+      displayName: 'Demo User',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/9919?s=200&v=4'
+    });
+    navigate('/demo/overview');
   };
 
   const handleAnalyze = async (e) => {

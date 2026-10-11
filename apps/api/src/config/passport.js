@@ -11,7 +11,10 @@ const setupPassport = () => {
   passport.use(new GitHubStrategy({
     clientID: process.env.GITHUB_CLIENT_ID,
     clientSecret: process.env.GITHUB_CLIENT_SECRET,
-    callbackURL: process.env.GITHUB_CALLBACK_URL
+    callbackURL: process.env.GITHUB_CALLBACK_URL,
+    scope: ['repo', 'read:user'],
+    scopeSeparator: ' ',
+    customHeaders: { 'User-Agent': 'GitPulse-App' }
   },
   async function(accessToken, refreshToken, profile, done) {
     try {

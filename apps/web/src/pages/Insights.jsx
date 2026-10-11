@@ -1,19 +1,53 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User, Sparkles, Zap, ShieldAlert, Activity } from 'lucide-react';
+import { Send, Bot, User, Sparkles, Zap, ShieldAlert, Activity, Trash2 } from 'lucide-react';
 import { useParams } from 'react-router-dom';
+
+const defaultGreeting = {
+  role: 'ai',
+  content: 'Hi! I am the GitPulse AI. I have analyzed the dependencies, database schema, and Git activity for this repository. What would you like to know?'
+};
 
 const Insights = () => {
   const { repoId } = useParams();
-  const [messages, setMessages] = useState([
-    { role: 'ai', content: 'Hi! I am the GitPulse AI. I have analyzed the dependencies, database schema, and Git activity for this repository. What would you like to know?' }
-  ]);
+  const [messages, setMessages] = useState([defaultGreeting]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [isClearing, setIsClearing] = useState(false);
   const chatEndRef = useRef(null);
 
   const [insights, setInsights] = useState([]);
   const [loadingInsights, setLoadingInsights] = useState(true);
 
+  // Load chat history from MongoDB
+  useEffect(() => {
+    const fetchChatHistory = async () => {
+      if (!repoId || repoId === 'demo') {
+        setMessages([defaultGreeting]);
+        return;
+      }
+
+      try {
+        const res = await fetch(`http://localhost:3000/api/ai/chat/${encodeURIComponent(repoId)}`, {
+          credentials: 'include'
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const history = Array.isArray(data) ? data : (data.messages || []);
+          if (history.length > 0) {
+            setMessages(history);
+          } else {
+            setMessages([defaultGreeting]);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load chat history:', err);
+      }
+    };
+
+    fetchChatHistory();
+  }, [repoId]);
+
+  // Load contextual insights
   useEffect(() => {
     const fetchInsights = async () => {
       try {
@@ -108,7 +142,7 @@ const Insights = () => {
 
   const handleSend = async (e) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    if (!input.trim() || isTyping) return;
 
     const userMsg = input.trim();
     setMessages(prev => [...prev, { role: 'user', content: userMsg }]);
@@ -123,11 +157,30 @@ const Insights = () => {
         credentials: 'include'
       });
       const data = await res.json();
-      setMessages(prev => [...prev, { role: 'ai', content: data.text || data.error }]);
+      setMessages(prev => [...prev, { role: 'ai', content: data.text || data.error || 'No response generated.' }]);
     } catch (err) {
       setMessages(prev => [...prev, { role: 'ai', content: 'Network error communicating with the AI brain.' }]);
     } finally {
       setIsTyping(false);
+    }
+  };
+
+  const handleClearHistory = async () => {
+    if (!repoId || repoId === 'demo') {
+      setMessages([defaultGreeting]);
+      return;
+    }
+    setIsClearing(true);
+    try {
+      await fetch(`http://localhost:3000/api/ai/chat/${encodeURIComponent(repoId)}`, {
+        method: 'DELETE',
+        credentials: 'include'
+      });
+      setMessages([defaultGreeting]);
+    } catch (err) {
+      console.error('Failed to clear chat:', err);
+    } finally {
+      setIsClearing(false);
     }
   };
 
@@ -138,10 +191,14 @@ const Insights = () => {
   const formatMessage = (content) => {
     if (!content) return null;
     return content.split('\n').map((line, i) => {
+      const trimmed = line.trim();
+      const isBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
+      const cleanLine = isBullet ? trimmed.slice(2) : line;
+
       // Split by bold (**...**) and code (`...`)
-      const parts = line.split(/(\*\*.*?\*\*|`.*?`)/g);
+      const parts = cleanLine.split(/(\*\*.*?\*\*|`.*?`)/g);
       return (
-        <span key={i} className="block min-h-[1em]">
+        <span key={i} className={`block min-h-[1.25em] ${isBullet ? 'pl-4 relative before:content-["•"] before:absolute before:left-1 before:text-primary font-normal' : ''}`}>
           {parts.map((part, j) => {
             if (part.startsWith('**') && part.endsWith('**')) {
                return <strong key={j} className="font-bold text-foreground">{part.slice(2, -2)}</strong>;
@@ -193,8 +250,23 @@ const Insights = () => {
 
       {/* Right: Chat */}
       <div className="lg:w-2/3 bg-card border border-border rounded-xl flex flex-col shadow-lg overflow-hidden">
-        <div className="h-14 border-b border-border flex items-center px-6 bg-muted/30 shrink-0">
-           <h3 className="font-semibold flex items-center"><Bot size={18} className="mr-2 text-primary"/> GitPulse Assistant</h3>
+        <div className="h-14 border-b border-border flex items-center justify-between px-6 bg-muted/30 shrink-0">
+           <div className="flex items-center">
+             <Bot size={18} className="mr-2 text-primary"/>
+             <h3 className="font-semibold">GitPulse Assistant</h3>
+             <span className="ml-3 text-[11px] px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 font-medium">Synced with DB</span>
+           </div>
+           {messages.length > 1 && (
+             <button
+               onClick={handleClearHistory}
+               disabled={isClearing}
+               title="Clear Chat History"
+               className="text-xs text-muted-foreground hover:text-risk flex items-center gap-1.5 px-2.5 py-1 rounded-md hover:bg-risk/10 transition-colors"
+             >
+               <Trash2 size={13} />
+               <span>Clear History</span>
+             </button>
+           )}
         </div>
         
         <div className="flex-1 overflow-auto p-6 space-y-6">
@@ -204,7 +276,7 @@ const Insights = () => {
                 <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${msg.role === 'user' ? 'bg-primary/20 text-primary ml-3' : 'bg-secondary/20 text-secondary mr-3'}`}>
                   {msg.role === 'user' ? <User size={16}/> : <Bot size={16}/>}
                 </div>
-                <div className={`p-4 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-sm' : 'bg-muted border border-border rounded-tl-sm text-foreground/90'}`}>
+                <div className={`p-4 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-primary text-primary-foreground rounded-tr-sm font-medium' : 'bg-muted border border-border rounded-tl-sm text-foreground/90'}`}>
                   {msg.role === 'user' ? msg.content : formatMessage(msg.content)}
                 </div>
               </div>
@@ -227,7 +299,27 @@ const Insights = () => {
           <div ref={chatEndRef} />
         </div>
 
-        <div className="p-4 bg-background border-t border-border shrink-0">
+        <div className="p-4 bg-background border-t border-border shrink-0 space-y-3">
+          {/* Suggested Engineering Prompts */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs no-scrollbar">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70 shrink-0">Suggestions:</span>
+            {[
+              { label: '🏗️ Tech Stack', query: 'What technology stack and frameworks are used in this repository?' },
+              { label: '🗄️ Database Models', query: 'What databases and schemas does this project use?' },
+              { label: '⚡ Code Hotspots', query: 'What are the highest risk churn files in this repository?' },
+              { label: '📦 Dependencies', query: 'Are there any vulnerable dependencies in package manifests?' }
+            ].map((chip, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setInput(chip.query)}
+                className="shrink-0 px-2.5 py-1 rounded-full bg-muted/60 hover:bg-muted border border-border/60 hover:border-primary/40 text-foreground/80 hover:text-foreground transition-all cursor-pointer text-xs"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
           <form onSubmit={handleSend} className="relative flex items-center">
             <input 
               type="text" 

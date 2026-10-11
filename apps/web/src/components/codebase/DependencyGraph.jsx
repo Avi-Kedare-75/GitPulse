@@ -3,66 +3,85 @@ import { useParams } from 'react-router-dom';
 import { ReactFlow, MiniMap, Controls, Background, useNodesState, useEdgesState, Position } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { X } from 'lucide-react';
-import dagre from 'dagre';
+import DependencyNode from './DependencyNode';
 
-const nodeStyle = (bg) => ({
-  background: bg, color: '#ffffff', border: 'none', borderRadius: '8px',
-  padding: '10px 16px', fontWeight: '600', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.3)'
-});
+const nodeTypes = {
+  dependencyNode: DependencyNode
+};
 
 const fallbackNodes = [
-  { id: 'index.js', data: { label: 'index.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#3b82f6') },
-  { id: 'app.js', data: { label: 'app.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#3b82f6') },
-  { id: 'routes.js', data: { label: 'api/routes.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#8b5cf6') },
-  { id: 'auth.controller', data: { label: 'auth.controller.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#ec4899') },
-  { id: 'user.controller', data: { label: 'user.controller.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#ec4899') },
-  { id: 'user.model', data: { label: 'user.model.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#10b981') },
-  { id: 'db.js', data: { label: 'db/connection.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#10b981') },
-  { id: 'utils.js', data: { label: 'utils/helpers.js' }, position: { x: 0, y: 0 }, style: nodeStyle('#f59e0b') }
+  { id: 'apps/web/src/pages/Dashboard.jsx', data: { label: 'Dashboard.jsx', path: 'apps/web/src/pages/Dashboard.jsx', loc: 320, complexity: 6.5, color: '#ec4899' } },
+  { id: 'apps/web/src/pages/Codebase.jsx', data: { label: 'Codebase.jsx', path: 'apps/web/src/pages/Codebase.jsx', loc: 278, complexity: 5.2, color: '#ec4899' } },
+  { id: 'apps/api/src/routes/repos.routes.js', data: { label: 'repos.routes.js', path: 'apps/api/src/routes/repos.routes.js', loc: 40, complexity: 2.0, color: '#8b5cf6' } },
+  { id: 'apps/api/src/controllers/auth.controller.js', data: { label: 'auth.controller.js', path: 'apps/api/src/controllers/auth.controller.js', loc: 140, complexity: 6.4, color: '#3b82f6' } },
+  { id: 'apps/api/src/models/Repository.js', data: { label: 'Repository.js', path: 'apps/api/src/models/Repository.js', loc: 50, complexity: 3.1, color: '#10b981' } },
+  { id: 'apps/api/src/models/User.js', data: { label: 'User.js', path: 'apps/api/src/models/User.js', loc: 45, complexity: 2.8, color: '#10b981' } },
+  { id: 'packages/worker/src/index.js', data: { label: 'worker.js', path: 'packages/worker/src/index.js', loc: 160, complexity: 5.0, color: '#f59e0b' } },
+  { id: 'apps/api/src/config/passport.js', data: { label: 'passport.js', path: 'apps/api/src/config/passport.js', loc: 65, complexity: 6.2, color: '#f59e0b' } }
 ];
 
 const fallbackEdges = [
-  { id: 'e1', source: 'index.js', target: 'app.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e2', source: 'app.js', target: 'routes.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e3', source: 'app.js', target: 'db.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e4', source: 'routes.js', target: 'auth.controller', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e5', source: 'routes.js', target: 'user.controller', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e6', source: 'auth.controller', target: 'user.model', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e7', source: 'user.controller', target: 'user.model', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e8', source: 'user.model', target: 'db.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } },
-  { id: 'e9', source: 'auth.controller', target: 'utils.js', animated: true, style: { stroke: 'hsl(var(--muted-foreground))' } }
+  { id: 'e1', source: 'apps/web/src/pages/Dashboard.jsx', target: 'apps/api/src/routes/repos.routes.js', animated: false, style: { stroke: '#ec4899', strokeWidth: 1.5, opacity: 0.65 } },
+  { id: 'e2', source: 'apps/web/src/pages/Codebase.jsx', target: 'apps/api/src/routes/repos.routes.js', animated: false, style: { stroke: '#ec4899', strokeWidth: 1.5, opacity: 0.65 } },
+  { id: 'e3', source: 'apps/api/src/routes/repos.routes.js', target: 'apps/api/src/models/Repository.js', animated: false, style: { stroke: '#8b5cf6', strokeWidth: 1.5, opacity: 0.65 } },
+  { id: 'e4', source: 'apps/api/src/routes/repos.routes.js', target: 'apps/api/src/models/User.js', animated: false, style: { stroke: '#8b5cf6', strokeWidth: 1.5, opacity: 0.65 } },
+  { id: 'e5', source: 'apps/api/src/controllers/auth.controller.js', target: 'apps/api/src/models/User.js', animated: false, style: { stroke: '#3b82f6', strokeWidth: 1.5, opacity: 0.65 } },
+  { id: 'e6', source: 'apps/api/src/routes/repos.routes.js', target: 'packages/worker/src/index.js', animated: false, style: { stroke: '#8b5cf6', strokeWidth: 1.5, opacity: 0.65 } }
 ];
 
-const getLayoutedElements = (nodes, edges) => {
-  const dagreGraph = new dagre.graphlib.Graph();
-  dagreGraph.setDefaultEdgeLabel(() => ({}));
-  // LR layout and larger spacing so it is not congested
-  dagreGraph.setGraph({ rankdir: 'LR', ranksep: 200, nodesep: 100 });
+const formatAndLayoutNodes = (rawNodes = [], rawEdges = []) => {
+  if (!rawNodes || rawNodes.length === 0) return { nodes: [], edges: [] };
 
-  nodes.forEach((node) => {
-    dagreGraph.setNode(node.id, { width: 200, height: 40 });
-  });
+  const getTier = (pathStr = '', label = '') => {
+    const p = (pathStr + '/' + label).toLowerCase();
+    if (p.includes('pages/') || p.includes('views/') || p.includes('component') || p.endsWith('.jsx') || p.endsWith('.tsx')) return 0;
+    if (p.includes('routes/') || p.includes('router') || p.includes('api/')) return 1;
+    if (p.includes('controllers/') || p.includes('handlers/')) return 2;
+    if (p.includes('models/') || p.includes('db/') || p.includes('schema')) return 3;
+    return 4; // Utils, Config, Services, Worker
+  };
 
-  edges.forEach((edge) => {
-    dagreGraph.setEdge(edge.source, edge.target);
-  });
+  const tierCounters = [0, 0, 0, 0, 0];
+  const formattedNodes = rawNodes.map((n) => {
+    const label = n.data?.label || n.data?.name || n.id?.split('/').pop() || 'file.js';
+    const path = n.data?.path || n.id || label;
+    const tier = getTier(path, label);
+    
+    // Always use consistent column coordinates
+    const colX = tier * 300 + 40;
+    const rowY = tierCounters[tier] * 110 + 40;
+    tierCounters[tier]++;
 
-  dagre.layout(dagreGraph);
-
-  nodes.forEach((node) => {
-    const nodeWithPosition = dagreGraph.node(node.id);
-    node.targetPosition = Position.Left;
-    node.sourcePosition = Position.Right;
-    node.position = {
-      x: nodeWithPosition.x - 100,
-      y: nodeWithPosition.y - 20,
+    return {
+      ...n,
+      id: n.id || path,
+      type: 'dependencyNode',
+      targetPosition: Position.Left,
+      sourcePosition: Position.Right,
+      position: { x: colX, y: rowY },
+      data: {
+        ...n.data,
+        label,
+        name: label,
+        path,
+        loc: n.data?.loc || null,
+        complexity: n.data?.complexity || null,
+        color: n.data?.color || null
+      }
     };
   });
 
-  return { nodes, edges };
+  const formattedEdges = (rawEdges || []).map(e => ({
+    ...e,
+    type: 'smoothstep',
+    animated: false,
+    style: { stroke: 'hsl(var(--primary))', strokeWidth: 1.5, opacity: 0.65, ...(e.style || {}) }
+  }));
+
+  return { nodes: formattedNodes, edges: formattedEdges };
 };
 
-const DependencyGraph = () => {
+const DependencyGraph = ({ initialCodebaseData = null }) => {
   const { repoId } = useParams();
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
@@ -70,43 +89,42 @@ const DependencyGraph = () => {
   const [fileDetails, setFileDetails] = useState(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCodebaseData);
 
   useEffect(() => {
-    if (!repoId || repoId === 'demo') {
-      const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(fallbackNodes, fallbackEdges);
-      setNodes(layoutedNodes);
-      setEdges(layoutedEdges);
+    if (initialCodebaseData && initialCodebaseData.nodes && initialCodebaseData.nodes.length > 0) {
+      const { nodes: lNodes, edges: lEdges } = formatAndLayoutNodes(initialCodebaseData.nodes, initialCodebaseData.edges);
+      setNodes(lNodes);
+      setEdges(lEdges);
       setLoading(false);
       return;
     }
-    
-    setLoading(true);
 
-    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId)}/codebase`, { credentials: 'include' })
+    setLoading(true);
+    fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/codebase`, { credentials: 'include' })
       .then(res => res.json())
       .then(data => {
         if (!data || data.error || !data.nodes || data.nodes.length === 0) {
-          const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(fallbackNodes, fallbackEdges);
-          setNodes(layoutedNodes);
-          setEdges(layoutedEdges);
+          const { nodes: lNodes, edges: lEdges } = formatAndLayoutNodes(fallbackNodes, fallbackEdges);
+          setNodes(lNodes);
+          setEdges(lEdges);
           setLoading(false);
           return;
         }
         
-        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(data.nodes, data.edges || []);
-        setNodes(layoutedNodes);
-        setEdges(layoutedEdges);
+        const { nodes: lNodes, edges: lEdges } = formatAndLayoutNodes(data.nodes, data.edges || []);
+        setNodes(lNodes);
+        setEdges(lEdges);
         setLoading(false);
       })
       .catch(err => {
         console.warn('Codebase API fallback:', err);
-        const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(fallbackNodes, fallbackEdges);
-        setNodes(layoutedNodes);
-        setEdges(layoutedEdges);
+        const { nodes: lNodes, edges: lEdges } = formatAndLayoutNodes(fallbackNodes, fallbackEdges);
+        setNodes(lNodes);
+        setEdges(lEdges);
         setLoading(false);
       });
-  }, [repoId, setNodes, setEdges]);
+  }, [repoId, initialCodebaseData, setNodes, setEdges]);
 
   const onNodeClick = useCallback((event, node) => {
     setSelectedNode(node);
@@ -158,6 +176,7 @@ const DependencyGraph = () => {
         <ReactFlow
           nodes={nodes}
           edges={edges}
+          nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeClick={onNodeClick}
