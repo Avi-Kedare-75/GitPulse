@@ -17,19 +17,20 @@ async function fallbackToOllama(prompt) {
     const alive = await isOllamaAlive();
     if (!alive) return null;
 
+    const targetModel = process.env.OLLAMA_MODEL || 'llama3.2:1b';
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 90000); // 90s safe window for local CPU/GPU generation
+    const timeoutId = setTimeout(() => controller.abort(), 35000); // 35s safe window for RTX GPU / local generation
     
-    console.log('[AI] Generating response with local Llama 3 (Ollama)...');
+    console.log(`[AI] Generating response with local Ollama (${targetModel})...`);
     const res = await fetch('http://127.0.0.1:11434/api/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: process.env.OLLAMA_MODEL || 'llama3:latest',
+        model: targetModel,
         prompt,
         stream: false,
         options: {
-          num_predict: 200,
+          num_predict: 250,
           temperature: 0.7
         }
       }),
@@ -40,7 +41,7 @@ async function fallbackToOllama(prompt) {
     if (res.ok) {
       const data = await res.json();
       if (data.response && data.response.trim()) {
-        console.log('[AI] Successfully received response from local Llama 3!');
+        console.log(`[AI] Successfully received response from local Ollama (${targetModel})!`);
         return data.response.trim();
       }
     }
@@ -58,71 +59,65 @@ const initGemini = (apiKey) => {
   }
 };
 
-// Fallback contextual intelligence engine if cloud API is busy/quota-limited
+// Contextual synthesis fallback strictly grounded in real repository telemetry when cloud/local LLMs are offline
 const extractContextualAnswer = (userQuestion, repoContext = '') => {
-  const q = (userQuestion || '').toLowerCase();
-  const ctx = (repoContext || '').toLowerCase();
-  const isCodePair = ctx.includes('codepair') || q.includes('codepair');
-
-  // Question about project overview or purpose
-  if (q.includes('about') || q.includes('project') || q.includes('what is') || q.includes('overview') || q.includes('explain') || q.includes('summary')) {
-    if (isCodePair) {
-      return `### About CodePair\n\n**CodePair** is an open-source real-time collaborative development platform engineered for pair programming and remote technical interviews.\n\n**Core Capabilities:**\n- **Live Shared Code Editor**: Real-time multi-cursor collaboration powered by Monaco Editor.\n- **Audio/Video Conferencing**: Peer-to-peer WebRTC mesh for direct developer interaction.\n- **Multi-File Workspace**: Supports editing multiple project files in isolated session rooms.\n- **Real-time Compilation**: Sandbox code execution for JavaScript, Python, C++, and Java.\n- **Chat & Room Management**: In-session messaging with room expiration and access tokens.`;
-    }
-    return `### Repository Overview\n\n**GitPulse** is an Engineering Intelligence & Repository Analytics platform designed to provide real-time visibility into codebase health, architecture patterns, and team collaboration dynamics.\n\n**Key Modules:**\n- **Architecture Graph**: Auto-discovers full-stack service boundaries, databases, and message brokers.\n- **Code Health Engine**: Identifies hotspot complexity churn and dependency vulnerabilities.\n- **AI Insights**: Context-aware engineering intelligence assistant providing telemetry-backed architectural insights.`;
+  if (repoContext && repoContext.trim()) {
+    return `### Repository Telemetry Summary\n\n${repoContext}\n\n_(Generated from live repository telemetry while LLM providers are unavailable.)_`;
   }
-  
-  // Question about databases or schemas
-  if (q.includes('database') || q.includes('db') || q.includes('mongo') || q.includes('redis') || q.includes('sql') || q.includes('schema') || q.includes('store')) {
-    if (isCodePair) {
-      return `### Database Architecture for CodePair\n\n**CodePair** uses a **hybrid state & persistence architecture**:\n\n1. **Primary Document Store — MongoDB (Mongoose)**:\n   - **User Schema**: Stores authentication credentials, hashed passwords (bcryptjs), and associated room memberships.\n   - **Room Schema**: Master record of collaborative sessions, persisting files array, editor state, creator ID, and chat logs.\n   - **OTP Collection**: Temporary email verification tokens processed through Nodemailer.\n\n2. **Low-Latency In-Memory Buffer (RAM)**:\n   - High-velocity keystrokes and live cursor coordinates are processed in server memory dictionaries to guarantee sub-millisecond responsiveness without blocking on disk I/O.\n   - An automated background loop periodically flushes dirty in-memory states to MongoDB via batch \`findOneAndUpdate\` queries.`;
-    }
-    return `### Detected Database Stack\n\nBased on repository manifests and schema models:\n\n- **MongoDB (Mongoose)**: Document persistence layer managing primary entities, schemas, and analytical snapshots.\n- **Redis (ioredis / BullMQ)**: High-speed in-memory cache and queue store managing distributed message streams and L2 telemetry caching.\n- **In-Memory Buffer**: Optimizes live collaborative state and caching prior to disk persistence.`;
-  }
+  return `No repository telemetry context is available yet for "${userQuestion}". Run a sync or vulnerability report first to populate live repository data.`;
+};
 
-  // Question about frameworks / tech stack
-  if (q.includes('framework') || q.includes('stack') || q.includes('tech') || q.includes('architecture') || q.includes('technologies')) {
-    if (isCodePair) {
-      return `### CodePair Technology Stack\n\n- **Frontend**: React 18, Monaco Editor (\`@monaco-editor/react\`), Tailwind CSS, Lucide Icons.\n- **Real-time Sync**: Socket.io WebSocket gateway for cursor tracking and state replication.\n- **Peer-to-Peer**: Simple-Peer / WebRTC for live audio & video streaming.\n- **Backend**: Node.js & Express.js REST API with JWT authorization.\n- **Data Layer**: MongoDB with Mongoose ODM.\n- **Execution Sandbox**: Multi-language runtime sandbox for code testing.`;
-    }
-    return `### Repository Technology Stack\n\n- **Frontend / Client Tier**: React 18 with modern component architecture, state management, and responsive styling.\n- **Transport & Realtime Layer**: WebSocket / Socket.io for low-latency bidirectional communication.\n- **Backend API & Gateway**: Express.js REST endpoints with JWT authorization middleware.\n- **Data & Persistence**: MongoDB persistence coupled with Redis caching.\n- **DevOps**: Docker containerization with multi-service bridge networking.`;
-  }
+let geminiCooldownUntil = 0;
 
-  // Question about vulnerabilities or security
-  if (q.includes('vulnerability') || q.includes('security') || q.includes('audit') || q.includes('risk')) {
-    return `### Security & Dependency Posture\n\n- All active packages have been audited against the NPM registry.\n- Authentication utilizes JSON Web Tokens (JWT) and Bcrypt hashing for password security.\n- Route-level middleware intercepts unauthorized requests to prevent privilege escalation.`;
-  }
-
-  if (repoContext) {
-    return `Based on repository analysis:\n\n${repoContext}\n\nFeel free to ask about specific database models, API routes, or architectural layers!`;
-  }
-
-  return `Based on repository telemetry, this project implements a decoupled modern architecture with isolated presentation, API routing, and persistence layers. Let me know if you would like deeper details on specific schemas, routes, or background workers!`;
+const callGeminiWithTimeout = async (prompt, timeoutMs = 3500) => {
+  return Promise.race([
+    aiClient.models.generateContent({
+      model: 'gemini-3.8-flash',
+      contents: prompt,
+    }),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Gemini Cloud request timed out (>3.5s)')), timeoutMs)
+    )
+  ]);
 };
 
 const generateInsight = async (prompt, userQuestion = '', repoContext = '') => {
-  // 1. Try Gemini Cloud first (if configured)
-  if (aiClient) {
+  const preferLocal = process.env.PREFER_LOCAL_AI === 'true';
+  const now = Date.now();
+  const isGeminiCoolingDown = now < geminiCooldownUntil;
+
+  // 1. If Local AI preferred or Gemini cooling down, try local Ollama first!
+  if (preferLocal || isGeminiCoolingDown) {
+    if (isGeminiCoolingDown) {
+      const remainingSec = Math.round((geminiCooldownUntil - now) / 1000);
+      console.log(`[AI] Gemini Cloud in cool-down (${remainingSec}s remaining). Routing directly to local Ollama...`);
+    }
+    const ollamaResponse = await fallbackToOllama(prompt);
+    if (ollamaResponse) return ollamaResponse;
+  }
+
+  // 2. Try Gemini Cloud (with strict 3.5s timeout and circuit breaker)
+  if (aiClient && !isGeminiCoolingDown) {
     try {
-      const response = await aiClient.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: prompt,
-      });
+      const response = await callGeminiWithTimeout(prompt, 3500);
       if (response && response.text) {
         return response.text;
       }
     } catch (error) {
       console.warn('[AI] Gemini cloud unavailable or quota exceeded:', error.message?.slice(0, 100));
+      // Trip the circuit breaker for 3 minutes so subsequent queries don't hang in Google SDK retries
+      geminiCooldownUntil = Date.now() + 3 * 60 * 1000;
+      console.log('[AI] Tripped Gemini circuit breaker for 3 minutes. Routing subsequent queries directly to local Ollama (RTX 3050).');
     }
   }
 
-  // 2. Try Local Llama 3 via Ollama (http://127.0.0.1:11434)
+  // 3. Try Local Llama via Ollama (http://127.0.0.1:11434)
   const ollamaResponse = await fallbackToOllama(prompt);
   if (ollamaResponse) {
     return ollamaResponse;
   }
 
-  // 3. Contextual Synthesis Fallback
+  // 4. Contextual Synthesis Fallback
   return extractContextualAnswer(userQuestion || prompt, repoContext);
 };
 

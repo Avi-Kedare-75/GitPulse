@@ -51,30 +51,7 @@ const Database = () => {
   const [selectedEngine, setSelectedEngine] = useState('all');
   const [rawDbData, setRawDbData] = useState(null);
 
-  const [databaseStack, setDatabaseStack] = useState([
-    { 
-      id: 'mongodb', 
-      name: 'MongoDB', 
-      type: 'NoSQL Document Store', 
-      driver: 'Mongoose ORM', 
-      status: 'Active (Schemas Extracted)', 
-      color: '#10b981', 
-      entityCount: '4 Collections',
-      description: 'Primary system-of-record document datastore holding repository metadata, analysis models, and commit snapshots.',
-      schemaSource: 'AST-parsed from Mongoose Schema definitions in models/*.js'
-    },
-    { 
-      id: 'redis', 
-      name: 'Redis', 
-      type: 'In-Memory Cache & Message Queues', 
-      driver: 'ioredis / BullMQ', 
-      status: 'Active (Pipelines Synced)', 
-      color: '#ef4444', 
-      entityCount: '3 Namespaces',
-      description: 'Ultra-low latency in-memory data layer powering asynchronous background workers (BullMQ), session storage, and rate limiting.',
-      schemaSource: 'Extracted from BullMQ Queue configs & Redis key namespaces'
-    }
-  ]);
+  const [databaseStack, setDatabaseStack] = useState([]);
 
   const applyEngineView = useCallback((engineId, dbData) => {
     if (!dbData) return;
@@ -415,9 +392,8 @@ const Database = () => {
                     ))
                   ) : (
                     <div className="p-2.5 rounded-lg border border-border/60 bg-muted/20 text-xs text-muted-foreground space-y-1">
-                      <div className="font-mono text-foreground/80">apps/api/src/routes/repos.routes.js</div>
-                      <div className="font-mono text-foreground/80">packages/worker/src/index.js</div>
-                      <p className="text-[10px] text-muted-foreground pt-1">Queried across service orchestration and worker jobs.</p>
+                      <div className="font-mono text-foreground/80">{selectedTable.data?.path || 'Detected in repository'}</div>
+                      <p className="text-[10px] text-muted-foreground pt-1">Extracted directly from repository AST and schema files.</p>
                     </div>
                   )}
                 </ul>

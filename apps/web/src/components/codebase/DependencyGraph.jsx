@@ -9,26 +9,6 @@ const nodeTypes = {
   dependencyNode: DependencyNode
 };
 
-const fallbackNodes = [
-  { id: 'apps/web/src/pages/Dashboard.jsx', data: { label: 'Dashboard.jsx', path: 'apps/web/src/pages/Dashboard.jsx', loc: 320, complexity: 6.5, color: '#ec4899' } },
-  { id: 'apps/web/src/pages/Codebase.jsx', data: { label: 'Codebase.jsx', path: 'apps/web/src/pages/Codebase.jsx', loc: 278, complexity: 5.2, color: '#ec4899' } },
-  { id: 'apps/api/src/routes/repos.routes.js', data: { label: 'repos.routes.js', path: 'apps/api/src/routes/repos.routes.js', loc: 40, complexity: 2.0, color: '#8b5cf6' } },
-  { id: 'apps/api/src/controllers/auth.controller.js', data: { label: 'auth.controller.js', path: 'apps/api/src/controllers/auth.controller.js', loc: 140, complexity: 6.4, color: '#3b82f6' } },
-  { id: 'apps/api/src/models/Repository.js', data: { label: 'Repository.js', path: 'apps/api/src/models/Repository.js', loc: 50, complexity: 3.1, color: '#10b981' } },
-  { id: 'apps/api/src/models/User.js', data: { label: 'User.js', path: 'apps/api/src/models/User.js', loc: 45, complexity: 2.8, color: '#10b981' } },
-  { id: 'packages/worker/src/index.js', data: { label: 'worker.js', path: 'packages/worker/src/index.js', loc: 160, complexity: 5.0, color: '#f59e0b' } },
-  { id: 'apps/api/src/config/passport.js', data: { label: 'passport.js', path: 'apps/api/src/config/passport.js', loc: 65, complexity: 6.2, color: '#f59e0b' } }
-];
-
-const fallbackEdges = [
-  { id: 'e1', source: 'apps/web/src/pages/Dashboard.jsx', target: 'apps/api/src/routes/repos.routes.js', animated: false, style: { stroke: '#ec4899', strokeWidth: 1.5, opacity: 0.65 } },
-  { id: 'e2', source: 'apps/web/src/pages/Codebase.jsx', target: 'apps/api/src/routes/repos.routes.js', animated: false, style: { stroke: '#ec4899', strokeWidth: 1.5, opacity: 0.65 } },
-  { id: 'e3', source: 'apps/api/src/routes/repos.routes.js', target: 'apps/api/src/models/Repository.js', animated: false, style: { stroke: '#8b5cf6', strokeWidth: 1.5, opacity: 0.65 } },
-  { id: 'e4', source: 'apps/api/src/routes/repos.routes.js', target: 'apps/api/src/models/User.js', animated: false, style: { stroke: '#8b5cf6', strokeWidth: 1.5, opacity: 0.65 } },
-  { id: 'e5', source: 'apps/api/src/controllers/auth.controller.js', target: 'apps/api/src/models/User.js', animated: false, style: { stroke: '#3b82f6', strokeWidth: 1.5, opacity: 0.65 } },
-  { id: 'e6', source: 'apps/api/src/routes/repos.routes.js', target: 'packages/worker/src/index.js', animated: false, style: { stroke: '#8b5cf6', strokeWidth: 1.5, opacity: 0.65 } }
-];
-
 const formatAndLayoutNodes = (rawNodes = [], rawEdges = []) => {
   if (!rawNodes || rawNodes.length === 0) return { nodes: [], edges: [] };
 
@@ -104,10 +84,8 @@ const DependencyGraph = ({ initialCodebaseData = null }) => {
     fetch(`http://localhost:3000/api/repos/${encodeURIComponent(repoId || 'demo')}/codebase`, { credentials: 'include' })
       .then(res => res.json())
       .then(data => {
-        if (!data || data.error || !data.nodes || data.nodes.length === 0) {
-          const { nodes: lNodes, edges: lEdges } = formatAndLayoutNodes(fallbackNodes, fallbackEdges);
-          setNodes(lNodes);
-          setEdges(lEdges);
+        if (!data || data.error || !data.nodes) {
+          setErrorMsg(data?.error || 'No dependency graph nodes returned.');
           setLoading(false);
           return;
         }
@@ -118,10 +96,8 @@ const DependencyGraph = ({ initialCodebaseData = null }) => {
         setLoading(false);
       })
       .catch(err => {
-        console.warn('Codebase API fallback:', err);
-        const { nodes: lNodes, edges: lEdges } = formatAndLayoutNodes(fallbackNodes, fallbackEdges);
-        setNodes(lNodes);
-        setEdges(lEdges);
+        console.warn('Codebase API error:', err);
+        setErrorMsg(err.message);
         setLoading(false);
       });
   }, [repoId, initialCodebaseData, setNodes, setEdges]);

@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ GitPulse
+# ⚡ DevOpsSec
 
 ### **Next-Gen Engineering Intelligence & Codebase Architecture Platform**
 
@@ -20,7 +20,7 @@ Transform any GitHub repository into living architecture diagrams, multi-databas
 <br/>
 
 <p align="center">
-  <img src="./assets/screenshots/overview.png" alt="GitPulse Engineering Intelligence Overview Dashboard" width="100%" />
+  <img src="./assets/screenshots/overview.png" alt="DevOpsSec Engineering Intelligence Overview Dashboard" width="100%" />
 </p>
 
 </div>
@@ -31,7 +31,7 @@ Transform any GitHub repository into living architecture diagrams, multi-databas
 
 Modern software repositories grow fast. As dependencies multiply, teams change, and architectures evolve, understanding the true state of your codebase becomes increasingly difficult.
 
-**GitPulse** is an open-source **Engineering Intelligence Layer** that connects to your GitHub repositories and automatically reverse-engineers:
+**DevOpsSec** is an open-source **Engineering Intelligence Layer** that connects to your GitHub repositories and automatically reverse-engineers:
 - **Interactive Service & Component Topography** via dynamic DAG dependency graphs.
 - **Multi-Database Architecture & Models** (MongoDB Mongoose schemas, Redis caching layers, SQL models).
 - **Git Churn & Hotspot Risk Analytics** calculated from real commit frequencies and complexity metrics.
@@ -94,7 +94,7 @@ Keep your dependency tree compliant and safe with automated vulnerability discov
 Ask complex architectural, schema, or refactoring questions and receive answers backed by persistent MongoDB memory.
 
 <p align="center">
-  <img src="./assets/screenshots/ai-insights.png" alt="GitPulse AI Assistant with Llama 3" width="100%" />
+  <img src="./assets/screenshots/ai-insights.png" alt="DevOpsSec AI Assistant with Llama 3" width="100%" />
 </p>
 
 - **Dual-Tier Execution**: Primary Google Gemini Flash with automatic failover to local **Ollama Llama 3** when cloud quotas expire (HTTP 429).
@@ -108,7 +108,7 @@ Ask complex architectural, schema, or refactoring questions and receive answers 
 Explore with one click without needing to configure personal GitHub tokens.
 
 <p align="center">
-  <img src="./assets/screenshots/login.png" alt="GitPulse Modern Login & Demo Onboarding" width="100%" />
+  <img src="./assets/screenshots/login.png" alt="DevOpsSec Modern Login & Demo Onboarding" width="100%" />
 </p>
 
 ---
@@ -175,7 +175,7 @@ graph TD
 | **Background Workers** | BullMQ, Redis (ioredis), Async Worker Pool |
 | **Persistence** | MongoDB (Mongoose ODM), Redis L2 Cache |
 | **Cloud Intelligence** | Google Gemini Generative AI (`@google/genai`) |
-| **Local Intelligence** | Ollama Engine (`llama3:latest` on `127.0.0.1:11434`) |
+| **Local Intelligence** | Ollama Engine (`llama3.2:1b` on `127.0.0.1:11434` / RTX 3050 GPU optimized) |
 | **Monorepo Tooling** | NPM Workspaces, Concurrently, Docker Compose |
 
 ---
@@ -186,12 +186,12 @@ graph TD
 - **Node.js** v18+ and **npm** v9+
 - **MongoDB** running locally on port `27017` (or Docker)
 - *(Optional for Background Queue)* **Redis** on port `6379`
-- *(Optional for Local AI)* [Ollama](https://ollama.ai/) with `llama3` installed (`ollama pull llama3`)
+- *(Optional for Local AI)* [Ollama](https://ollama.ai/) with `llama3.2:1b` installed (`ollama run llama3.2:1b`)
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/Avi-Kedare-75/GitPulse.git
-cd GitPulse
+git clone https://github.com/Phenomenals/DevOpsSec.git
+cd DevOpsSec
 ```
 
 ### 2. Configure Environment Variables
@@ -222,7 +222,7 @@ GITHUB_PAT=your_github_personal_access_token # For public guest exploration
 
 # AI Configuration
 GEMINI_API_KEY=your_gemini_api_key           # From Google AI Studio
-OLLAMA_MODEL=llama3:latest                   # Local fallback model
+OLLAMA_MODEL=llama3.2:1b                     # Local fallback model (optimized for 4GB VRAM)
 ```
 
 ### 3. Install Monorepo Dependencies
@@ -252,10 +252,10 @@ Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ## 🛡️ Dual-Tier AI Engine & Guardrails
 
-GitPulse implements a fault-tolerant, hybrid architecture for codebase queries:
+DevOpsSec implements a fault-tolerant, hybrid architecture for codebase queries:
 
 1. **Primary Cloud Tier:** Uses Google Gemini Flash for sub-second cloud inference.
-2. **Local Fallback Tier:** If cloud rate limits or quota limits (HTTP 429) occur, GitPulse automatically routes the request to your local **Ollama** daemon running `llama3:latest` over `127.0.0.1:11434`.
+2. **Local Fallback Tier:** If cloud rate limits or quota limits (HTTP 429) occur, DevOpsSec automatically routes the request to your local **Ollama** daemon running `llama3.2:1b` over `127.0.0.1:11434` (optimized to run on NVIDIA RTX 3050 GPUs).
 3. **Pre-Guardrail Interceptor:**
    - Detects pure arithmetic (`2+2`, `5*10`), trivia, or spam requests before they reach the model.
    - Refuses off-topic prompts in **< 15ms** without consuming compute or tokens.
@@ -314,8 +314,8 @@ Distributed under the MIT License. See [`LICENSE`](LICENSE) for more information
 
 <div align="center">
 
-Developed with ❤️ by [Avi Kedare](https://github.com/Avi-Kedare-75)
+Developed with ❤️ by **Phenomenals**
 
-⭐ **If you find GitPulse helpful, please consider giving it a star on GitHub!** ⭐
+⭐ **If you find DevOpsSec helpful, please consider giving it a star on GitHub!** ⭐
 
 </div>

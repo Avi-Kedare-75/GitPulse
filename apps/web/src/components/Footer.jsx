@@ -7,8 +7,8 @@ const Footer = ({ className = '' }) => {
         {/* Left: Branding & Status */}
         <div className="flex items-center space-x-3 text-muted-foreground">
           <div className="flex items-center space-x-2">
-            <img src="/logo.png" alt="GitPulse" className="w-5 h-5 rounded object-contain bg-background border border-border" />
-            <span className="font-semibold text-foreground font-mono tracking-tight">GitPulse</span>
+            <img src="/logo.png" alt="DevOpsSec" className="w-5 h-5 rounded object-contain bg-background border border-border" />
+            <span className="font-semibold text-foreground font-mono tracking-tight">DevOpsSec</span>
           </div>
           <span className="text-border">|</span>
           <div className="flex items-center space-x-1.5 text-muted-foreground">
@@ -20,28 +20,17 @@ const Footer = ({ className = '' }) => {
         {/* Center: Author Attribution */}
         <div className="flex items-center space-x-1.5 text-muted-foreground">
           <span>Developed by</span>
-          <a
-            href="https://github.com/Avi-Kedare-75"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-foreground hover:text-primary transition-colors underline decoration-border hover:decoration-primary underline-offset-4"
-          >
-            Avi Kedare
-          </a>
+          <span className="font-semibold text-foreground hover:text-primary transition-colors">
+            Phenomenals
+          </span>
         </div>
 
         {/* Right: GitHub profile button */}
         <div className="flex items-center space-x-3">
-          <a
-            href="https://github.com/Avi-Kedare-75"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-md border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground font-medium transition-colors"
-          >
+          <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-md border border-border bg-card text-muted-foreground font-medium">
             <Github size={13} className="text-foreground" />
-            <span>@Avi-Kedare-75</span>
-            <ExternalLink size={10} className="opacity-50" />
-          </a>
+            <span>@Phenomenals</span>
+          </div>
         </div>
       </div>
     </footer>

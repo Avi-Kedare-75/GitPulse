@@ -4,7 +4,7 @@ import { useParams } from 'react-router-dom';
 
 const defaultGreeting = {
   role: 'ai',
-  content: 'Hi! I am the GitPulse AI. I have analyzed the dependencies, database schema, and Git activity for this repository. What would you like to know?'
+  content: 'Hi! I am the DevOpsSec AI. I have analyzed the dependencies, database schema, and Git activity for this repository. What would you like to know?'
 };
 
 const Insights = () => {
@@ -18,16 +18,13 @@ const Insights = () => {
   const [insights, setInsights] = useState([]);
   const [loadingInsights, setLoadingInsights] = useState(true);
 
+  const targetRepo = repoId || 'demo';
+
   // Load chat history from MongoDB
   useEffect(() => {
     const fetchChatHistory = async () => {
-      if (!repoId || repoId === 'demo') {
-        setMessages([defaultGreeting]);
-        return;
-      }
-
       try {
-        const res = await fetch(`http://localhost:3000/api/ai/chat/${encodeURIComponent(repoId)}`, {
+        const res = await fetch(`http://localhost:3000/api/ai/chat/${encodeURIComponent(targetRepo)}`, {
           credentials: 'include'
         });
         if (res.ok) {
@@ -45,25 +42,15 @@ const Insights = () => {
     };
 
     fetchChatHistory();
-  }, [repoId]);
+  }, [targetRepo]);
 
-  // Load contextual insights
+  // Load real contextual insights for all repositories including local workspace
   useEffect(() => {
     const fetchInsights = async () => {
+      setLoadingInsights(true);
       try {
-        if (!repoId || repoId === 'demo') {
-          setInsights([
-            { id: 1, title: 'Stack Detected', content: 'Microservices architecture detected with React client, Node gateway, and Redis caching.', time: 'Just now', icon: Sparkles, color: 'text-primary', bg: 'bg-primary/10' },
-            { id: 2, title: 'Security Alert', content: 'Found 3 vulnerable packages in package.json (lodash, axios).', time: '1m ago', icon: ShieldAlert, color: 'text-risk', bg: 'bg-risk/10' },
-            { id: 3, title: 'Refactor Opportunity', content: 'api.routes.js is a complex file. Consider breaking it down.', time: '2m ago', icon: Zap, color: 'text-warning', bg: 'bg-warning/10' }
-          ]);
-          setLoadingInsights(false);
-          return;
-        }
+        const repoUrl = `http://localhost:3000/api/repos/${encodeURIComponent(targetRepo)}`;
 
-        const repoUrl = `http://localhost:3000/api/repos/${encodeURIComponent(repoId)}`;
-        
-        // Fetch data from multiple intelligence endpoints
         const [hotspotsRes, depsRes, archRes] = await Promise.all([
           fetch(`${repoUrl}/hotspots`, { credentials: 'include' }).then(r => r.json().catch(() => ({}))),
           fetch(`${repoUrl}/dependencies`, { credentials: 'include' }).then(r => r.json().catch(() => ({}))),
@@ -153,7 +140,7 @@ const Insights = () => {
       const res = await fetch('http://localhost:3000/api/ai/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: userMsg, repoId }),
+        body: JSON.stringify({ prompt: userMsg, repoId: targetRepo }),
         credentials: 'include'
       });
       const data = await res.json();
@@ -166,13 +153,9 @@ const Insights = () => {
   };
 
   const handleClearHistory = async () => {
-    if (!repoId || repoId === 'demo') {
-      setMessages([defaultGreeting]);
-      return;
-    }
     setIsClearing(true);
     try {
-      await fetch(`http://localhost:3000/api/ai/chat/${encodeURIComponent(repoId)}`, {
+      await fetch(`http://localhost:3000/api/ai/chat/${encodeURIComponent(targetRepo)}`, {
         method: 'DELETE',
         credentials: 'include'
       });
@@ -253,7 +236,7 @@ const Insights = () => {
         <div className="h-14 border-b border-border flex items-center justify-between px-6 bg-muted/30 shrink-0">
            <div className="flex items-center">
              <Bot size={18} className="mr-2 text-primary"/>
-             <h3 className="font-semibold">GitPulse Assistant</h3>
+             <h3 className="font-semibold">DevOpsSec Assistant</h3>
              <span className="ml-3 text-[11px] px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 font-medium">Synced with DB</span>
            </div>
            {messages.length > 1 && (

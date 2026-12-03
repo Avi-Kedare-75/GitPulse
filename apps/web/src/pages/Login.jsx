@@ -86,10 +86,10 @@ const Login = () => {
           <div className="relative z-10 flex items-center space-x-3 mb-6 lg:mb-0">
             <img 
               src="/logo.png" 
-              alt="GitPulse Logo" 
+              alt="DevOpsSec Logo" 
               className="w-11 h-11 object-contain rounded-xl p-1 bg-[#0b0f19] border border-white/15 shadow-md shadow-primary/10"
             />
-            <span className="text-2xl lg:text-3xl font-bold font-mono tracking-tight text-foreground">GitPulse</span>
+            <span className="text-2xl lg:text-3xl font-bold font-mono tracking-tight text-foreground">DevOpsSec</span>
           </div>
 
           {/* Center Hero Content */}
@@ -150,7 +150,7 @@ const Login = () => {
 
             <div className="text-center mb-6">
               <h3 className="text-2xl font-bold mb-1.5 text-foreground tracking-tight">Welcome Back</h3>
-              <p className="text-xs text-muted-foreground">Sign in to continue to GitPulse</p>
+              <p className="text-xs text-muted-foreground">Sign in to continue to DevOpsSec</p>
             </div>
 
             <div className="space-y-4">
@@ -170,7 +170,7 @@ const Login = () => {
                 <div className="flex-grow border-t border-border/80"></div>
               </div>
 
-              {/* Try Demo Workspace */}
+              {/* Open Local Workspace */}
               <button 
                 onClick={handleDemoLogin}
                 disabled={isDemoLoading}
@@ -180,7 +180,7 @@ const Login = () => {
                   <div className="w-4 h-4 border-2 border-muted-foreground border-t-foreground rounded-full animate-spin"></div>
                 ) : (
                   <>
-                    <span>Try Demo Workspace</span>
+                    <span>Open Local Workspace</span>
                     <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform text-primary" />
                   </>
                 )}
@@ -217,7 +217,7 @@ const Login = () => {
         </div>
       </div>
 
-      {/* Clean Footer with Avi Kedare Attribution */}
+      {/* Clean Footer with Phenomenals Attribution */}
       <Footer />
     </div>
   );

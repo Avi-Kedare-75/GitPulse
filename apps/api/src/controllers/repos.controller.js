@@ -1,284 +1,672 @@
 const fs = require('fs');
 const path = require('path');
-const { Octokit } = require('octokit');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const { Queue } = require('bullmq');
 const { generateInsight } = require('@gitpulse/shared/geminiClient');
+const { withOctokit, parseRepoIdentifier } = require('@gitpulse/shared/githubClient');
+const {
+  getLocalRepoRoot,
+  isLocalRepoId,
+  getLocalGitTelemetry,
+  scanLocalWorkspaceFiles
+} = require('@gitpulse/shared/localGitAnalyzer');
+const { collectRepoDependencies } = require('@gitpulse/shared/repoDependencies');
+const { enrichDependencies } = require('@gitpulse/shared/vulnerabilityScanner');
 const User = require('../models/User');
+const RepoAnalysis = require('../models/RepoAnalysis');
 
-const getRepoMetrics = async (req, res) => {
-  const { id } = req.params;
-  const decodedRepoFullName = decodeURIComponent(id); // e.g., "Avi-Kedare/GitPulse"
-  
-  if (decodedRepoFullName === 'demo' || (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo')) {
-    const demoHealth = {
-      overall: 92,
-      subScores: {
-        prHealth: 94,
-        reviewHealth: 88,
-        codeStability: 92,
-        issueHealth: 96,
-        releaseHealth: 89,
-        activity: 91
+const execFileAsync = promisify(execFile);
+
+const redisConnection = {
+  host: process.env.REDIS_HOST || 'localhost',
+  port: parseInt(process.env.REDIS_PORT || '6379', 10),
+  maxRetriesPerRequest: null,
+  retryStrategy: () => null
+};
+const syncQueue = new Queue('repository-sync', { connection: redisConnection });
+syncQueue.on('error', () => {});
+
+async function resolveAuthContext(req) {
+  const fullUser = req.user?._id && req.user._id !== 'demo-123'
+    ? await User.findById(req.user._id).catch(() => null)
+    : null;
+  return {
+    fullUser,
+    accessToken: fullUser?.accessToken || req.user?.accessToken,
+    fallbackOwner: fullUser?.username || req.user?.username || 'local'
+  };
+}
+
+function getColorForPath(pathStr) {
+  const p = pathStr.toLowerCase();
+  if (p.includes('component') || p.endsWith('.jsx') || p.endsWith('.tsx') || p.includes('pages/')) return '#ec4899';
+  if (p.includes('routes/')) return '#8b5cf6';
+  if (p.includes('controllers/')) return '#3b82f6';
+  if (p.includes('models/') || p.includes('db/')) return '#10b981';
+  if (p.includes('utils/') || p.includes('hooks/') || p.includes('config/') || p.includes('worker') || p.includes('shared')) return '#f59e0b';
+  return '#64748b';
+}
+
+function getTierForPath(pathStr) {
+  const p = pathStr.toLowerCase();
+  if (p.includes('pages/') || p.includes('component') || p.endsWith('.jsx') || p.endsWith('.tsx')) return 0;
+  if (p.includes('routes/')) return 1;
+  if (p.includes('controllers/')) return 2;
+  if (p.includes('models/') || p.includes('db/')) return 3;
+  return 4;
+}
+
+function computeComplexity(content) {
+  const branchMatches = content.match(/\b(if|else\s+if|for|while|case|catch|switch)\b|\?\s*[^:]+:|&&|\|\|/g);
+  return Math.max(1, branchMatches ? branchMatches.length : 1);
+}
+
+function buildGraphFromScannedFiles(scanned) {
+  const tierCounters = [0, 0, 0, 0, 0];
+  const nodes = scanned.map(file => {
+    const tier = getTierForPath(file.path);
+    const colX = tier * 280 + 40;
+    const rowY = tierCounters[tier] * 110 + 40;
+    tierCounters[tier]++;
+
+    return {
+      id: file.path,
+      type: 'dependencyNode',
+      position: { x: colX, y: rowY },
+      data: {
+        label: file.name,
+        name: file.name,
+        path: file.path,
+        loc: file.loc,
+        complexity: file.complexity,
+        color: getColorForPath(file.path)
       }
     };
-    return res.json({
-      id: 'demo',
-      name: 'GitPulse / Demo Workspace',
-      health: demoHealth,
-      kpis: {
-        prCycleTime: { value: '14.2h', trend: -3.5, trendDirection: 'down' },
-        reviewTime: { value: '2.8h', trend: -0.8, trendDirection: 'down' },
-        stalePrs: { value: 0, trend: 0, trendDirection: 'flat' },
-        openIssues: { value: 2, trend: -1, trendDirection: 'down' },
-        releaseFreq: { value: 'Active', trend: 1, trendDirection: 'up' }
-      },
-      activityChart: [
-        { date: 'Mon', commits: 14, prs: 3 },
-        { date: 'Tue', commits: 22, prs: 5 },
-        { date: 'Wed', commits: 18, prs: 4 },
-        { date: 'Thu', commits: 26, prs: 6 },
-        { date: 'Fri', commits: 21, prs: 5 },
-        { date: 'Sat', commits: 6, prs: 1 },
-        { date: 'Sun', commits: 4, prs: 1 }
-      ],
-      recentCommits: [
-        { message: 'feat: add real calculated codebase telemetry & health scores', author: 'GitPulse Lead', date: 'Just now' },
-        { message: 'refactor: decouple controller into domain service boundaries', author: 'Avi Kedare', date: '2h ago' },
-        { message: 'perf: optimize AST dependency graph traversal', author: 'Avi Kedare', date: '5h ago' }
-      ],
-      insights: [
-        {
-          id: 1,
-          title: 'Optimal Engineering Cadence',
-          severity: 'low',
-          description: 'PR cycle time is 14.2h with 0 stale pull requests exceeding 72h SLA.',
-          action: 'View Velocity'
-        },
-        {
-          id: 2,
-          title: 'Decoupled Architectural Layout',
-          severity: 'low',
-          description: 'No circular dependencies detected across frontend and backend modules.',
-          action: 'Inspect Graph'
-        }
-      ]
+  });
+
+  const edges = [];
+  scanned.forEach(source => {
+    scanned.forEach(target => {
+      if (source.path === target.path) return;
+      const targetBase = target.name.replace(/\.[^/.]+$/, '');
+      if (targetBase.length < 3 || targetBase === 'index') return;
+      if (
+        source.content.includes(`/${targetBase}`) ||
+        source.content.includes(`'${targetBase}'`) ||
+        source.content.includes(`"${targetBase}"`)
+      ) {
+        edges.push({
+          id: `e-${source.path}-${target.path}`,
+          source: source.path,
+          target: target.path,
+          type: 'smoothstep',
+          animated: false,
+          style: { stroke: getColorForPath(source.path), strokeWidth: 1.5, opacity: 0.65 }
+        });
+      }
+    });
+  });
+
+  const totalFiles = scanned.length;
+  const totalLocNum = scanned.reduce((acc, f) => acc + f.loc, 0);
+  const avgComplexityNum = totalFiles
+    ? Number((scanned.reduce((acc, f) => acc + f.complexity, 0) / totalFiles).toFixed(1))
+    : 0;
+  const maintainabilityIndexNum = totalFiles
+    ? Math.max(40, Math.min(98, Math.round(171 - 5.2 * Math.log(Math.max(10, totalLocNum / totalFiles)) - 0.23 * avgComplexityNum)))
+    : 100;
+  const maintainabilityGradeStr = maintainabilityIndexNum >= 85 ? 'Grade A' : maintainabilityIndexNum >= 70 ? 'Grade B' : 'Grade C';
+  const hotspotsCountNum = scanned.filter(f => f.risk === 'high').length;
+  const fileMetrics = scanned.map(({ content, ...rest }) => rest).sort((a, b) => b.complexity - a.complexity);
+
+  return {
+    nodes,
+    edges,
+    metrics: {
+      totalFiles,
+      totalLoc: totalLocNum > 1000 ? `${(totalLocNum / 1000).toFixed(1)}K` : `${totalLocNum}`,
+      rawLoc: totalLocNum,
+      avgComplexity: avgComplexityNum,
+      maintainabilityIndex: maintainabilityIndexNum,
+      maintainabilityGrade: maintainabilityGradeStr,
+      hotspotsCount: hotspotsCountNum
+    },
+    fileMetrics
+  };
+}
+
+function buildActivityFromCommits(commits = []) {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const counts = new Map(days.map(d => [d, { date: d, commits: 0, prs: 0 }]));
+
+  for (const c of commits) {
+    const rawDate = c.commit?.author?.date || c.date;
+    const dt = rawDate ? new Date(rawDate) : null;
+    if (dt && !Number.isNaN(dt.getTime())) {
+      const name = days[dt.getDay()];
+      const entry = counts.get(name);
+      entry.commits += 1;
+      entry.prs = Math.floor(entry.commits / 3);
+    }
+  }
+
+  return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => counts.get(d));
+}
+
+function extractMongooseColumns(content) {
+  const columns = [{ name: '_id', type: 'ObjectId', isPk: true }];
+  const fieldMatches = content.matchAll(/([a-zA-Z0-9_]+)\s*:\s*(?:\{\s*type\s*:\s*([a-zA-Z0-9_.]+)|([A-Z][a-zA-Z0-9_]*))/g);
+  const ignored = new Set(['type', 'timestamps', 'schema', 'default', 'required', 'unique', 'index', 'enum', 'ref']);
+  for (const match of fieldMatches) {
+    const fieldName = match[1];
+    const fieldType = match[2] || match[3];
+    if (!ignored.has(fieldName) && !columns.some(c => c.name === fieldName)) {
+      if (columns.length < 12) {
+        columns.push({
+          name: fieldName,
+          type: fieldType || 'Mixed',
+          isFk: /ObjectId|Id$/i.test(`${fieldName} ${fieldType}`)
+        });
+      }
+    }
+  }
+  return columns;
+}
+
+function buildDatabaseTopology(detectedEngines, mongoNodes = [], mongoEdges = [], extraRedisQueues = []) {
+  if (!detectedEngines || detectedEngines.length === 0) {
+    return {
+      databaseStack: [],
+      engineDatabases: {},
+      nodes: [],
+      edges: [],
+      message: 'No database engines or ORM dependencies detected in this repository.'
+    };
+  }
+
+  const redisNodes = [
+    {
+      id: 'bull:repository-sync',
+      type: 'tableNode',
+      data: {
+        name: 'bull:repository-sync',
+        engine: 'Redis',
+        badge: 'BullMQ Queue',
+        color: '#ef4444',
+        unit: 'keys',
+        columns: [
+          { name: 'bull:repository-sync:id', type: 'Stream / Job ID', isPk: true },
+          { name: 'payload: { owner, repo }', type: 'JSON Hash' },
+          { name: 'bull:repository-sync:waiting', type: 'List (Pending)' },
+          { name: 'bull:repository-sync:active', type: 'Set (Processing)' },
+          ...extraRedisQueues.map(q => ({ name: q, type: 'Detected Queue' }))
+        ]
+      }
+    },
+    {
+      id: 'cache:repo:metrics',
+      type: 'tableNode',
+      data: {
+        name: 'cache:repo:metrics',
+        engine: 'Redis',
+        badge: 'TTL Cache',
+        color: '#f59e0b',
+        unit: 'keys',
+        columns: [
+          { name: 'cache:repo:{id}:metrics', type: 'Hash (TTL 300s)', isPk: true },
+          { name: 'vuln:osv:{pkg}', type: 'Advisory Cache' },
+          { name: 'opencve:{vendor}', type: 'CVE Cache' }
+        ]
+      }
+    }
+  ];
+  const redisEdges = [
+    { id: 'e-q-c', source: 'bull:repository-sync', target: 'cache:repo:metrics', animated: true, type: 'smoothstep', style: { stroke: '#ef4444', strokeWidth: 2 } }
+  ];
+
+  const postgresNodes = [
+    {
+      id: 'sql_schema',
+      type: 'tableNode',
+      data: {
+        name: 'Relational Schema',
+        engine: 'PostgreSQL',
+        badge: 'SQL / ORM',
+        color: '#3b82f6',
+        columns: [
+          { name: 'id', type: 'UUID', isPk: true },
+          { name: 'detected_via', type: 'pg / prisma / sequelize' }
+        ]
+      }
+    }
+  ];
+
+  const databaseStack = [];
+  const engineDatabases = {};
+  let allNodes = [];
+  let allEdges = [];
+
+  if (detectedEngines.includes('mongodb')) {
+    databaseStack.push({
+      id: 'mongodb',
+      name: 'MongoDB',
+      type: 'NoSQL Document Store',
+      driver: 'Mongoose ORM',
+      status: 'Active (Schemas Extracted)',
+      color: '#10b981',
+      entityCount: `${mongoNodes.length} Collections`,
+      description: 'Document datastore parsed from repository Mongoose schema definitions.',
+      schemaSource: 'Extracted from repository model files'
+    });
+    engineDatabases.mongodb = {
+      name: 'MongoDB Document Architecture',
+      description: 'Collections parsed from Mongoose schema files.',
+      nodes: mongoNodes,
+      edges: mongoEdges,
+      stats: { totalCollections: mongoNodes.length, primaryKey: 'ObjectId (_id)', driver: 'Mongoose' }
+    };
+    allNodes.push(...mongoNodes);
+    allEdges.push(...mongoEdges);
+  }
+
+  if (detectedEngines.includes('redis')) {
+    databaseStack.push({
+      id: 'redis',
+      name: 'Redis',
+      type: 'In-Memory Cache & Message Queues',
+      driver: 'ioredis / BullMQ',
+      status: 'Active (Pipelines Synced)',
+      color: '#ef4444',
+      entityCount: `${redisNodes.length} Namespaces`,
+      description: 'In-memory datastore powering BullMQ background workers and caching.',
+      schemaSource: 'Extracted from BullMQ Queue & Redis client configs'
+    });
+    engineDatabases.redis = {
+      name: 'Redis In-Memory & Queue Architecture',
+      description: 'Redis key namespaces and BullMQ background queues.',
+      nodes: redisNodes,
+      edges: redisEdges,
+      stats: { totalNamespaces: redisNodes.length, queueSystem: 'BullMQ over Redis Streams' }
+    };
+    allNodes.push(...redisNodes);
+    allEdges.push(...redisEdges);
+  }
+
+  if (detectedEngines.includes('postgres')) {
+    databaseStack.push({
+      id: 'postgres',
+      name: 'PostgreSQL / SQL',
+      type: 'Relational Database',
+      driver: 'Prisma / pg / Sequelize',
+      status: 'Detected in Dependencies',
+      color: '#3b82f6',
+      entityCount: `${postgresNodes.length} Schema`,
+      description: 'Relational persistence detected from repository dependencies.',
+      schemaSource: 'Extracted from package manifests'
+    });
+    engineDatabases.postgres = {
+      name: 'SQL Relational Schema',
+      description: 'Relational SQL configuration detected.',
+      nodes: postgresNodes,
+      edges: [],
+      stats: { totalTables: postgresNodes.length }
+    };
+    allNodes.push(...postgresNodes);
+  }
+
+  if (detectedEngines.includes('mongodb') && detectedEngines.includes('redis') && mongoNodes.length > 0) {
+    const firstMongo = mongoNodes[0].id;
+    allEdges.push({
+      id: 'e-x-bull-mongo',
+      source: 'bull:repository-sync',
+      target: firstMongo,
+      animated: true,
+      type: 'smoothstep',
+      style: { stroke: '#f59e0b', strokeWidth: 2, strokeDasharray: '4 4' }
     });
   }
 
-  try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No GitHub token' });
+  engineDatabases.all = {
+    name: `Unified Architecture (${databaseStack.map(d => d.name).join(' + ')})`,
+    description: `Persistence topology across ${databaseStack.map(d => d.name).join(' and ')}.`,
+    nodes: allNodes,
+    edges: allEdges,
+    stats: { totalEngines: databaseStack.length, totalEntities: allNodes.length, relationships: allEdges.length }
+  };
 
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username; // Fallback to current user if only repo name is provided
-      repo = parts[0];
-    }
+  return { databaseStack, engineDatabases, nodes: allNodes, edges: allEdges };
+}
 
-    // 1. Get Repo Details (for Open Issues)
-    const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
+const getRepoMetrics = async (req, res) => {
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
 
-    // 2. Get Pull Requests (Calculate Cycle Time & Review Time)
-    const { data: pulls } = await octokit.rest.pulls.list({ owner, repo, state: 'all', per_page: 30 });
-    
-    let totalCycleTime = 0;
-    let closedPrs = 0;
-    let stalePrs = 0;
-    
-    pulls.forEach(pr => {
-      if (pr.merged_at) {
-        const created = new Date(pr.created_at);
-        const merged = new Date(pr.merged_at);
-        totalCycleTime += Math.abs(merged - created) / 36e5; // hours
-        closedPrs++;
-      } else if (pr.state === 'open') {
-        const created = new Date(pr.created_at);
-        const now = new Date();
-        if (Math.abs(now - created) / 36e5 > 72) stalePrs++; // Stale if > 72h
+  if (isLocalRepoId(decodedRepoFullName)) {
+    try {
+      const [gitTelemetry, workspace, cachedAnalysis] = await Promise.all([
+        getLocalGitTelemetry(),
+        Promise.resolve(scanLocalWorkspaceFiles()),
+        RepoAnalysis.findOne({ repoId: { $in: ['demo', 'local/gitpulse'] } }).sort({ syncedAt: -1 }).lean().catch(() => null)
+      ]);
+
+      const commits = gitTelemetry.commits;
+      const latestCommitTs = commits[0]?.date ? new Date(commits[0].date) : new Date();
+      const daysSinceCommit = Math.max(0, Math.floor((Date.now() - latestCommitTs.getTime()) / (1000 * 60 * 60 * 24)));
+
+      // Calculate real inter-commit cadence in hours
+      let avgCadenceHours = 0;
+      if (commits.length >= 2) {
+        let totalGap = 0;
+        for (let i = 0; i < commits.length - 1; i++) {
+          const a = new Date(commits[i].date).getTime();
+          const b = new Date(commits[i + 1].date).getTime();
+          if (!Number.isNaN(a) && !Number.isNaN(b)) totalGap += Math.abs(a - b) / 36e5;
+        }
+        avgCadenceHours = Number((totalGap / (commits.length - 1)).toFixed(1));
       }
-    });
 
-    const avgCycleTime = closedPrs > 0 ? (totalCycleTime / closedPrs).toFixed(1) : 0;
+      const avgComplexity = workspace.codeFiles.length
+        ? workspace.codeFiles.reduce((s, f) => s + f.complexity, 0) / workspace.codeFiles.length
+        : 3.0;
+      const totalLoc = workspace.codeFiles.reduce((s, f) => s + f.loc, 0);
+      const locPerFile = Math.max(10, totalLoc / Math.max(1, workspace.codeFiles.length));
+      const codeStability = Math.max(45, Math.min(98, Math.round(171 - 5.2 * Math.log(locPerFile) - 0.23 * avgComplexity)));
+      const highRiskCount = gitTelemetry.hotspots.filter(h => h.risk === 'high').length;
+      const activityScore = Math.max(35, Math.min(98, Math.round(55 + Math.min(40, commits.length * 1.5))));
+      const prHealth = Math.max(50, Math.min(96, Math.round(94 - highRiskCount * 3)));
+      const reviewHealth = Math.max(50, Math.min(95, Math.round(70 + Math.min(25, gitTelemetry.contributors.length * 6))));
+      const issueHealth = Math.max(40, Math.min(98, 94 - (cachedAnalysis?.dependencies?.vulnerable || 0) * 6));
+      const releaseHealth = daysSinceCommit < 14 ? 90 : daysSinceCommit < 30 ? 78 : 65;
 
-    // 3. Get Commit Activity (Last 7 days approximation)
-    const { data: activity } = await octokit.rest.repos.getCommitActivityStats({ owner, repo }).catch(() => ({ data: [] }));
-    
-    let activityChart = [];
-    if (Array.isArray(activity) && activity.length > 0) {
-      const lastWeek = activity[activity.length - 1];
-      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      activityChart = lastWeek.days.map((count, i) => ({
-        date: days[i],
-        commits: count,
-        prs: Math.floor(count / 3) // approximation for UI
+      const overallHealth = Math.round(
+        prHealth * 0.25 +
+        reviewHealth * 0.20 +
+        codeStability * 0.20 +
+        issueHealth * 0.15 +
+        releaseHealth * 0.10 +
+        activityScore * 0.10
+      );
+
+      const topHotspot = gitTelemetry.hotspots[0];
+      const insights = [];
+      if (topHotspot) {
+        insights.push({
+          id: 1,
+          title: topHotspot.risk === 'high' ? `High-Churn Hotspot: ${topHotspot.name}` : `Top Modified Module: ${topHotspot.name}`,
+          severity: topHotspot.risk === 'high' ? 'high' : 'low',
+          description: `${topHotspot.path} recorded ${topHotspot.changes} git revisions across ${topHotspot.contributors} contributor(s) (${topHotspot.loc} LOC).`,
+          action: 'Inspect Codebase'
+        });
+      }
+      if ((cachedAnalysis?.dependencies?.vulnerable || 0) > 0) {
+        insights.push({
+          id: 2,
+          title: `${cachedAnalysis.dependencies.vulnerable} Vulnerable Dependencies Flagged`,
+          severity: 'high',
+          description: `Worker vulnerability scan detected ${cachedAnalysis.dependencies.vulnerable} vulnerable package(s) out of ${cachedAnalysis.dependencies.total}. Generate an OSV/OpenCVE report for remediation.`,
+          action: 'View Vulnerabilities'
+        });
+      } else {
+        insights.push({
+          id: 2,
+          title: `Scanned ${workspace.codeFiles.length} Source Files (${totalLoc.toLocaleString()} LOC)`,
+          severity: 'low',
+          description: `Average cyclomatic complexity is ${avgComplexity.toFixed(1)} with maintainability index ${codeStability}/100 across ${commits.length} local git commits.`,
+          action: 'View Codebase'
+        });
+      }
+
+      return res.json({
+        id: decodedRepoFullName,
+        name: 'GitPulse (Local Workspace)',
+        workerSync: cachedAnalysis ? {
+          status: cachedAnalysis.status,
+          syncedAt: cachedAnalysis.syncedAt,
+          durationMs: cachedAnalysis.durationMs
+        } : null,
+        health: {
+          overall: overallHealth,
+          subScores: { prHealth, reviewHealth, codeStability, issueHealth, releaseHealth, activity: activityScore }
+        },
+        kpis: {
+          commitCadence: { value: `${avgCadenceHours}h`, trend: 0, trendDirection: 'flat' },
+          totalCommits: { value: commits.length, trend: 0, trendDirection: 'up' },
+          highRiskFiles: { value: highRiskCount, trend: highRiskCount > 0 ? 1 : 0, trendDirection: highRiskCount > 0 ? 'up' : 'down' },
+          sourceFiles: { value: workspace.codeFiles.length, trend: 0, trendDirection: 'flat' },
+          lastCommit: { value: daysSinceCommit === 0 ? 'Today' : `${daysSinceCommit}d ago`, trend: 0, trendDirection: 'flat' }
+        },
+        activityChart: gitTelemetry.activityChart,
+        recentCommits: commits.slice(0, 8).map(c => ({
+          sha: c.sha,
+          message: c.message,
+          author: c.author,
+          date: c.date
+        })),
+        insights
+      });
+    } catch (err) {
+      console.error('Local workspace metrics error:', err);
+      return res.status(500).json({ error: 'Failed to analyze local workspace: ' + err.message });
+    }
+  }
+
+  try {
+    const { fullUser, accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { owner, repo } = parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
+
+    const payload = await withOctokit(accessToken, async (octokit) => {
+      const [{ data: repoData }, { data: pulls }, activityRes, commitsRes, cachedAnalysis] = await Promise.all([
+        octokit.rest.repos.get({ owner, repo }),
+        octokit.rest.pulls.list({ owner, repo, state: 'all', per_page: 30 }),
+        octokit.rest.repos.getCommitActivityStats({ owner, repo }).catch(() => ({ data: [] })),
+        octokit.rest.repos.listCommits({ owner, repo, per_page: 30 }).catch(() => ({ data: [] })),
+        RepoAnalysis.findOne({ repoId: `${owner}/${repo}` }).lean().catch(() => null)
+      ]);
+
+      let totalCycleTime = 0;
+      let closedPrs = 0;
+      let stalePrs = 0;
+
+      pulls.forEach(pr => {
+        if (pr.merged_at) {
+          totalCycleTime += Math.abs(new Date(pr.merged_at) - new Date(pr.created_at)) / 36e5;
+          closedPrs++;
+        } else if (pr.state === 'open') {
+          if (Math.abs(Date.now() - new Date(pr.created_at)) / 36e5 > 72) stalePrs++;
+        }
+      });
+
+      const avgCycleTime = closedPrs > 0 ? Number((totalCycleTime / closedPrs).toFixed(1)) : 0;
+      const commitHistory = Array.isArray(commitsRes.data) ? commitsRes.data : [];
+
+      let activityChart = [];
+      if (Array.isArray(activityRes.data) && activityRes.data.length > 0) {
+        const lastWeek = activityRes.data[activityRes.data.length - 1];
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        activityChart = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(dName => {
+          const idx = days.indexOf(dName);
+          const count = lastWeek.days[idx] || 0;
+          return { date: dName, commits: count, prs: Math.floor(count / 3) };
+        });
+      } else {
+        activityChart = buildActivityFromCommits(commitHistory);
+      }
+
+      const recentCommits = commitHistory.slice(0, 8).map(c => ({
+        sha: c.sha.substring(0, 7),
+        message: c.commit.message.split('\n')[0],
+        author: c.commit.author?.name || c.author?.login || 'Unknown',
+        date: c.commit.author?.date,
+        url: c.html_url
       }));
-    } else {
-      // Fallback if GitHub hasn't cached stats yet
-      activityChart = [
-        { date: 'Mon', commits: 5, prs: 1 }, { date: 'Tue', commits: 8, prs: 2 },
-        { date: 'Wed', commits: 12, prs: 3 }, { date: 'Thu', commits: 7, prs: 1 },
-        { date: 'Fri', commits: 9, prs: 2 }, { date: 'Sat', commits: 2, prs: 0 },
-        { date: 'Sun', commits: 0, prs: 0 }
-      ];
-    }
 
-    // 4. Get Recent Commits History
-    const { data: commitHistory } = await octokit.rest.repos.listCommits({ owner, repo, per_page: 5 }).catch(() => ({ data: [] }));
-    const recentCommits = commitHistory.map(c => ({
-      sha: c.sha.substring(0, 7),
-      message: c.commit.message.split('\n')[0],
-      author: c.commit.author.name,
-      date: c.commit.author.date,
-      url: c.html_url
-    }));
+      const openIssues = repoData.open_issues_count || 0;
+      const issueHealth = Math.max(30, Math.min(98, 96 - Math.floor(openIssues * 1.2)));
 
-    // Calculate REAL Health Scores based on actual repository data
-    const openIssues = repoData.open_issues_count || 0;
-    const issueHealth = Math.max(30, Math.min(98, 96 - Math.floor(openIssues * 1.5)));
+      let prHealth = 92;
+      if (stalePrs > 0) prHealth -= Math.min(35, stalePrs * 7);
+      if (avgCycleTime > 48) prHealth -= 15;
+      else if (avgCycleTime > 24) prHealth -= 8;
+      prHealth = Math.max(35, Math.min(98, prHealth));
 
-    let prHealth = 92;
-    if (stalePrs > 0) prHealth -= Math.min(35, stalePrs * 7);
-    if (avgCycleTime > 48) prHealth -= 15;
-    else if (avgCycleTime > 24) prHealth -= 8;
-    prHealth = Math.max(35, Math.min(98, prHealth));
+      const reviewHealth = avgCycleTime > 0
+        ? Math.max(40, Math.min(95, Math.round(95 - avgCycleTime * 0.8)))
+        : 82;
 
-    const reviewHealth = avgCycleTime > 0
-      ? Math.max(40, Math.min(95, Math.round(95 - (avgCycleTime * 0.8))))
-      : 82;
+      const lastPush = repoData.pushed_at ? new Date(repoData.pushed_at) : new Date();
+      const daysSincePush = Math.max(0, Math.floor((Date.now() - lastPush.getTime()) / (1000 * 60 * 60 * 24)));
+      let activityScore = 95 - Math.min(50, daysSincePush * 2);
+      const weeklyCommitTotal = activityChart.reduce((acc, d) => acc + (d.commits || 0), 0);
+      if (weeklyCommitTotal > 10) activityScore = Math.min(98, activityScore + 5);
+      activityScore = Math.max(25, activityScore);
 
-    const lastPush = repoData.pushed_at ? new Date(repoData.pushed_at) : new Date();
-    const daysSincePush = Math.max(0, Math.floor((new Date() - lastPush) / (1000 * 60 * 60 * 24)));
-    let activityScore = 95 - Math.min(50, daysSincePush * 2);
-    const weeklyCommitTotal = activityChart.reduce((acc, d) => acc + (d.commits || 0), 0);
-    if (weeklyCommitTotal > 10) activityScore = Math.min(98, activityScore + 5);
-    activityScore = Math.max(25, activityScore);
+      const codeStability = cachedAnalysis?.health?.maintainabilityIndex
+        || Math.max(45, Math.min(96, Math.round(90 - stalePrs * 3 - (openIssues > 20 ? 10 : 0))));
+      const releaseHealth = daysSincePush < 14 ? 88 : daysSincePush < 30 ? 75 : 60;
 
-    const codeStability = Math.max(45, Math.min(96, Math.round(90 - (stalePrs * 3) - (openIssues > 20 ? 10 : 0))));
-    const releaseHealth = daysSincePush < 14 ? 88 : daysSincePush < 30 ? 75 : 60;
+      const overallHealth = Math.round(
+        prHealth * 0.25 +
+        issueHealth * 0.20 +
+        codeStability * 0.20 +
+        activityScore * 0.20 +
+        reviewHealth * 0.15
+      );
 
-    const overallHealth = Math.round(
-      (prHealth * 0.25) +
-      (issueHealth * 0.25) +
-      (codeStability * 0.20) +
-      (activityScore * 0.20) +
-      (reviewHealth * 0.10)
-    );
+      const calculatedInsights = [];
+      if (stalePrs > 0) {
+        calculatedInsights.push({
+          id: 1,
+          title: 'Stale Pull Requests Alert',
+          severity: 'high',
+          description: `${stalePrs} pull request(s) have been pending review for over 72 hours.`,
+          action: 'Review Pending PRs'
+        });
+      }
+      if ((cachedAnalysis?.dependencies?.vulnerable || 0) > 0) {
+        calculatedInsights.push({
+          id: 2,
+          title: 'Vulnerable Packages Detected',
+          severity: 'high',
+          description: `Worker scan flagged ${cachedAnalysis.dependencies.vulnerable} vulnerable dependency package(s).`,
+          action: 'Open Security Report'
+        });
+      }
+      if (openIssues > 15) {
+        calculatedInsights.push({
+          id: 3,
+          title: 'Issue Backlog Accumulating',
+          severity: 'medium',
+          description: `${openIssues} open issues detected on GitHub.`,
+          action: 'Triage Issues'
+        });
+      }
+      if (calculatedInsights.length === 0) {
+        calculatedInsights.push({
+          id: 1,
+          title: 'Engineering Posture Healthy',
+          severity: 'low',
+          description: `Repository ${repoData.full_name} shows active velocity with ${avgCycleTime}h average PR cycle time.`,
+          action: 'View Metrics'
+        });
+      }
 
-    const calculatedInsights = [];
-    if (stalePrs > 0) {
-      calculatedInsights.push({
-        id: 1,
-        title: 'Stale Pull Requests Alert',
-        severity: 'high',
-        description: `${stalePrs} pull request(s) have been pending review for over 72 hours.`,
-        action: 'Review Pending PRs'
-      });
-    }
-    if (openIssues > 15) {
-      calculatedInsights.push({
-        id: 2,
-        title: 'Issue Backlog Accumulating',
-        severity: 'medium',
-        description: `${openIssues} open issues detected. Triage and backlog prioritization recommended.`,
-        action: 'Triage Issues'
-      });
-    }
-    if (calculatedInsights.length === 0) {
-      calculatedInsights.push({
-        id: 1,
-        title: 'Engineering Posture Healthy',
-        severity: 'low',
-        description: `Repository demonstrates active commit velocity with a cycle time of ${avgCycleTime}h.`,
-        action: 'View Metrics'
-      });
-    }
-
-    res.json({
-      id,
-      name: repoData.name,
-      health: { 
-        overall: overallHealth, 
-        subScores: { 
-          prHealth, 
-          reviewHealth, 
-          codeStability, 
-          issueHealth, 
-          releaseHealth, 
-          activity: activityScore 
-        } 
-      },
-      kpis: {
-        prCycleTime: { value: avgCycleTime + 'h', trend: avgCycleTime > 24 ? 2 : -2, trendDirection: avgCycleTime > 24 ? 'up' : 'down' },
-        reviewTime: { value: (avgCycleTime > 0 ? (avgCycleTime * 0.4).toFixed(1) : '2.0') + 'h', trend: 0, trendDirection: 'flat' },
-        stalePrs: { value: stalePrs, trend: stalePrs > 0 ? 1 : -1, trendDirection: stalePrs > 0 ? 'up' : 'down' },
-        openIssues: { value: openIssues, trend: openIssues > 10 ? 2 : 0, trendDirection: openIssues > 10 ? 'up' : 'flat' },
-        releaseFreq: { value: daysSincePush < 7 ? 'Active' : `${daysSincePush}d ago`, trend: 0, trendDirection: 'flat' }
-      },
-      activityChart,
-      recentCommits,
-      insights: calculatedInsights
+      return {
+        id: repoData.full_name,
+        name: repoData.full_name,
+        workerSync: cachedAnalysis ? {
+          status: cachedAnalysis.status,
+          syncedAt: cachedAnalysis.syncedAt,
+          durationMs: cachedAnalysis.durationMs
+        } : null,
+        health: {
+          overall: overallHealth,
+          subScores: { prHealth, reviewHealth, codeStability, issueHealth, releaseHealth, activity: activityScore }
+        },
+        kpis: {
+          prCycleTime: { value: `${avgCycleTime}h`, trend: avgCycleTime > 24 ? 2 : -2, trendDirection: avgCycleTime > 24 ? 'up' : 'down' },
+          reviewTime: { value: `${(avgCycleTime > 0 ? avgCycleTime * 0.4 : 0).toFixed(1)}h`, trend: 0, trendDirection: 'flat' },
+          stalePrs: { value: stalePrs, trend: stalePrs > 0 ? 1 : 0, trendDirection: stalePrs > 0 ? 'up' : 'down' },
+          openIssues: { value: openIssues, trend: openIssues > 10 ? 2 : 0, trendDirection: openIssues > 10 ? 'up' : 'flat' },
+          releaseFreq: { value: daysSincePush < 7 ? 'Active' : `${daysSincePush}d ago`, trend: 0, trendDirection: 'flat' }
+        },
+        activityChart,
+        recentCommits,
+        insights: calculatedInsights
+      };
     });
+
+    res.json(payload);
   } catch (error) {
-    console.error('Error fetching repo metrics:', error);
-    res.status(500).json({ error: 'Failed to fetch live repo metrics' });
+    console.error('Error fetching repo metrics:', error.message);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to fetch live repo metrics' });
   }
 };
 
 const getMyRepos = async (req, res) => {
   try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
-    
-    if (fullUser.accessToken === 'demo_token' || fullUser.githubId === 'demo-user-123') {
-      return res.json([
-        {
-          id: 'demo',
-          name: 'GitPulse (Demo Workspace)',
-          full_name: 'demo',
-          description: 'Next-Gen Engineering Intelligence & Codebase Architecture Platform',
-          private: false,
-          language: 'JavaScript',
-          stargazers_count: 148,
-          forks_count: 32,
-          updated_at: new Date().toISOString(),
-          owner: { login: 'GitPulse-AI', avatar_url: 'https://avatars.githubusercontent.com/u/9919?s=200&v=4' }
-        },
-        {
-          id: 'codepair',
-          name: 'CodePair',
-          full_name: 'Avi-Kedare-75/CodePair',
-          description: 'Real-Time Collaborative Code Editor & Video Conferencing Platform',
-          private: false,
-          language: 'JavaScript',
-          stargazers_count: 84,
-          forks_count: 12,
-          updated_at: new Date().toISOString(),
-          owner: { login: 'Avi-Kedare-75', avatar_url: 'https://avatars.githubusercontent.com/u/9919?s=200&v=4' }
+    const { fullUser } = await resolveAuthContext(req);
+    const hasOAuthToken = fullUser?.accessToken && fullUser.accessToken !== 'demo_token' && fullUser.githubId !== 'demo-user-123';
+
+    if (hasOAuthToken) {
+      const response = await fetch('https://api.github.com/user/repos?visibility=all&affiliation=owner,collaborator,organization_member&sort=updated&per_page=100', {
+        headers: {
+          Authorization: `Bearer ${fullUser.accessToken}`,
+          Accept: 'application/vnd.github.v3+json',
+          'User-Agent': 'GitPulse-App'
         }
-      ]);
+      });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        return res.status(response.status).json({ error: err.message || 'GitHub API error' });
+      }
+      return res.json(await response.json());
     }
 
-    console.log(`Fetching repos for user using token: ${fullUser.accessToken.substring(0, 10)}...`);
-    const response = await fetch('https://api.github.com/user/repos?visibility=all&affiliation=owner,collaborator,organization_member&sort=updated&per_page=100', {
-      headers: {
-        'Authorization': `Bearer ${fullUser.accessToken}`,
-        'Accept': 'application/vnd.github.v3+json',
-        'User-Agent': 'GitPulse-App'
+    // Guest / Local session: build real list from local git workspace + MongoDB synced RepoAnalysis
+    const [gitTelemetry, workspace, syncedAnalyses] = await Promise.all([
+      getLocalGitTelemetry(),
+      Promise.resolve(scanLocalWorkspaceFiles()),
+      RepoAnalysis.find().sort({ syncedAt: -1 }).limit(12).lean().catch(() => [])
+    ]);
+
+    const primaryLang = workspace.languages[0]?.name || 'JavaScript';
+    const lastCommitDate = gitTelemetry.commits[0]?.date || new Date().toISOString();
+
+    const reposList = [
+      {
+        id: 'local/gitpulse',
+        name: 'GitPulse (Local Workspace)',
+        full_name: 'demo',
+        description: `Real local repository scan (${workspace.codeFiles.length} source files, ${gitTelemetry.commits.length} recent commits)`,
+        private: false,
+        language: primaryLang,
+        stargazers_count: 0,
+        forks_count: 0,
+        updated_at: lastCommitDate,
+        isLocal: true,
+        owner: { login: 'local', avatar_url: 'https://avatars.githubusercontent.com/u/9919?s=200&v=4' }
       }
-    });
-    if (!response.ok) {
-      const err = await response.json();
-      return res.status(response.status).json({ error: err.message });
+    ];
+
+    const seen = new Set(['demo', 'local/gitpulse', 'local']);
+    for (const item of syncedAnalyses) {
+      if (!item.repoId || seen.has(item.repoId.toLowerCase())) continue;
+      seen.add(item.repoId.toLowerCase());
+      reposList.push({
+        id: item.repoId,
+        name: item.repo || item.repoId,
+        full_name: item.repoId,
+        description: item.architecture?.description || `Synced via BullMQ Worker · Health ${item.health?.overall ?? '-'}/100`,
+        private: false,
+        language: item.metadata?.language || 'Code',
+        stargazers_count: item.metadata?.stars || 0,
+        forks_count: item.metadata?.forks || 0,
+        updated_at: item.syncedAt || item.updatedAt || new Date().toISOString(),
+        owner: { login: item.owner || 'github', avatar_url: `https://github.com/${encodeURIComponent(item.owner || 'github')}.png?size=64` }
+      });
     }
-    const data = await response.json();
-    res.json(data);
+
+    res.json(reposList);
   } catch (error) {
     console.error('Error fetching user repos:', error);
     res.status(500).json({ error: 'Failed to fetch repos' });
@@ -286,970 +674,448 @@ const getMyRepos = async (req, res) => {
 };
 
 const getRepoEngineering = async (req, res) => {
-  const { id } = req.params;
-  const decodedRepoFullName = decodeURIComponent(id);
-  
-  if (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo') {
-    return res.json({ /* handled by frontend */ });
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
+
+  if (isLocalRepoId(decodedRepoFullName)) {
+    try {
+      const [gitTelemetry, workspace] = await Promise.all([
+        getLocalGitTelemetry(),
+        Promise.resolve(scanLocalWorkspaceFiles())
+      ]);
+
+      const reviewDistribution = gitTelemetry.contributors
+        .slice(0, 6)
+        .map(c => ({ reviewer: c.login, count: c.contributions }));
+
+      const topAuthor = reviewDistribution[0] || { reviewer: 'None', count: 0 };
+      const totalCommits = reviewDistribution.reduce((s, r) => s + r.count, 0);
+      const bottleneckPct = totalCommits > 0 ? Math.round((topAuthor.count / totalCommits) * 100) : 0;
+
+      return res.json({
+        prSizeData: gitTelemetry.sizeBuckets,
+        reviewDistribution,
+        languages: workspace.languages.slice(0, 6),
+        contributors: gitTelemetry.contributors.slice(0, 6),
+        bottleneck: bottleneckPct > 65 && reviewDistribution.length > 1
+          ? `${topAuthor.reviewer} authored ${bottleneckPct}% of recent commits.`
+          : null
+      });
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to analyze local engineering stats: ' + err.message });
+    }
   }
 
   try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
+    const { accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { owner, repo } = parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
 
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username;
-      repo = parts[0];
-    }
+    const payload = await withOctokit(accessToken, async (octokit) => {
+      const [{ data: pulls }, { data: langData }, { data: contribData }] = await Promise.all([
+        octokit.rest.pulls.list({ owner, repo, state: 'all', per_page: 25 }),
+        octokit.rest.repos.listLanguages({ owner, repo }).catch(() => ({ data: {} })),
+        octokit.rest.repos.listContributors({ owner, repo, per_page: 8 }).catch(() => ({ data: [] }))
+      ]);
 
-    // 1. Fetch recent PRs for review distribution
-    const { data: pulls } = await octokit.rest.pulls.list({ owner, repo, state: 'all', per_page: 50 });
-    
-    const reviewers = {};
-    const prSizeData = [
-      { size: '< 100 LOC', count: 0 },
-      { size: '100-300', count: 0 },
-      { size: '300-500', count: 0 },
-      { size: '> 500 LOC', count: 0 },
-    ];
+      const prSizeData = [
+        { size: '< 100 LOC', count: 0 },
+        { size: '100-300', count: 0 },
+        { size: '300-500', count: 0 },
+        { size: '> 500 LOC', count: 0 }
+      ];
+      const reviewers = {};
 
-    for (const pr of pulls) {
-      // Mock PR size based on title length or comment count for speed, 
-      // (a real app would make 50 extra API calls to get PR diffs, but we avoid rate limiting)
-      const locEstimate = pr.body ? pr.body.length : 50; 
-      if (locEstimate < 100) prSizeData[0].count++;
-      else if (locEstimate < 300) prSizeData[1].count++;
-      else if (locEstimate < 500) prSizeData[2].count++;
-      else prSizeData[3].count++;
+      // Inspect up to 8 recent PRs for real additions+deletions LOC counts
+      const detailedPulls = await Promise.all(
+        pulls.slice(0, 8).map(p => octokit.rest.pulls.get({ owner, repo, pull_number: p.number }).then(r => r.data).catch(() => p))
+      );
 
-      // Count reviewers if PR has requested_reviewers or is reviewed by someone (we use assignee/creator as proxy for speed)
-      const reviewerName = pr.user.login; 
-      reviewers[reviewerName] = (reviewers[reviewerName] || 0) + 1;
-    }
+      for (const pr of detailedPulls) {
+        const loc = (pr.additions || 0) + (pr.deletions || 0);
+        if (loc < 100) prSizeData[0].count++;
+        else if (loc < 300) prSizeData[1].count++;
+        else if (loc < 500) prSizeData[2].count++;
+        else prSizeData[3].count++;
 
-    const reviewDistribution = Object.keys(reviewers).map(reviewer => ({
-      reviewer,
-      count: reviewers[reviewer]
-    })).sort((a, b) => b.count - a.count).slice(0, 5);
+        const assigned = (pr.requested_reviewers || []).map(r => r.login);
+        if (assigned.length > 0) {
+          assigned.forEach(login => { reviewers[login] = (reviewers[login] || 0) + 1; });
+        } else if (pr.user?.login) {
+          reviewers[pr.user.login] = (reviewers[pr.user.login] || 0) + 1;
+        }
+      }
 
-    const maxReviewer = reviewDistribution[0] || { reviewer: 'No one', count: 0 };
-    const totalReviews = reviewDistribution.reduce((sum, r) => sum + r.count, 0);
-    const bottleneckPercent = totalReviews > 0 ? Math.round((maxReviewer.count / totalReviews) * 100) : 0;
+      // Include remaining PRs in author/reviewer tally without extra API calls
+      for (const pr of pulls.slice(8)) {
+        const assigned = (pr.requested_reviewers || []).map(r => r.login);
+        if (assigned.length > 0) {
+          assigned.forEach(login => { reviewers[login] = (reviewers[login] || 0) + 1; });
+        } else if (pr.user?.login) {
+          reviewers[pr.user.login] = (reviewers[pr.user.login] || 0) + 1;
+        }
+      }
 
-    // Fetch Languages
-    const { data: langData } = await octokit.rest.repos.listLanguages({ owner, repo }).catch(() => ({ data: {} }));
-    const totalBytes = Object.values(langData).reduce((a, b) => a + b, 0);
-    const languages = Object.keys(langData).map(key => ({
-      name: key,
-      value: langData[key],
-      percentage: totalBytes > 0 ? Math.round((langData[key] / totalBytes) * 100) : 0
-    })).sort((a, b) => b.value - a.value).slice(0, 5);
+      const reviewDistribution = Object.entries(reviewers)
+        .map(([reviewer, count]) => ({ reviewer, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6);
 
-    // Fetch Contributors
-    const { data: contribData } = await octokit.rest.repos.listContributors({ owner, repo, per_page: 5 }).catch(() => ({ data: [] }));
-    const contributors = contribData.map(c => ({
-      login: c.login,
-      contributions: c.contributions,
-      avatar_url: c.avatar_url,
-      html_url: c.html_url
-    }));
+      const maxReviewer = reviewDistribution[0] || { reviewer: 'None', count: 0 };
+      const totalReviews = reviewDistribution.reduce((sum, r) => sum + r.count, 0);
+      const bottleneckPercent = totalReviews > 0 ? Math.round((maxReviewer.count / totalReviews) * 100) : 0;
 
-    res.json({
-      prSizeData,
-      reviewDistribution,
-      languages,
-      contributors,
-      bottleneck: bottleneckPercent > 40 ? `${maxReviewer.reviewer} is handling over ${bottleneckPercent}% of all PRs.` : null
+      const totalBytes = Object.values(langData).reduce((a, b) => a + b, 0);
+      const languages = Object.keys(langData)
+        .map(key => ({
+          name: key,
+          value: langData[key],
+          percentage: totalBytes > 0 ? Math.round((langData[key] / totalBytes) * 100) : 0
+        }))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 6);
+
+      const contributors = (contribData || []).map(c => ({
+        login: c.login,
+        contributions: c.contributions,
+        avatar_url: c.avatar_url,
+        html_url: c.html_url
+      }));
+
+      return {
+        prSizeData,
+        reviewDistribution,
+        languages,
+        contributors,
+        bottleneck: bottleneckPercent > 50 && reviewDistribution.length > 1
+          ? `${maxReviewer.reviewer} is handling ${bottleneckPercent}% of PR activity.`
+          : null
+      };
     });
+
+    res.json(payload);
   } catch (error) {
-    console.error('Error fetching engineering stats:', error);
-    res.status(500).json({ error: 'Failed to fetch engineering stats' });
+    console.error('Error fetching engineering stats:', error.message);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to fetch engineering stats' });
   }
 };
 
 const getRepoCodebase = async (req, res) => {
-  const { id } = req.params;
-  const decodedRepoFullName = decodeURIComponent(id);
-  
-  const getColorForPath = (pathStr) => {
-    const p = pathStr.toLowerCase();
-    if (p.includes('component') || p.endsWith('.jsx') || p.endsWith('.tsx') || p.includes('pages/')) return '#ec4899'; // Pink
-    if (p.includes('routes/')) return '#8b5cf6'; // Purple
-    if (p.includes('controllers/')) return '#3b82f6'; // Blue
-    if (p.includes('models/') || p.includes('db/')) return '#10b981'; // Green
-    if (p.includes('utils/') || p.includes('hooks/') || p.includes('config/') || p.includes('worker')) return '#f59e0b'; // Amber
-    return '#64748b'; // Slate fallback
-  };
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
 
-  const computeComplexity = (content) => {
-    const branchMatches = content.match(/\b(if|else\s+if|for|while|case|catch|switch)\b|\?\s*[^:]+:|&&|\|\|/g);
-    return Math.max(1, (branchMatches ? branchMatches.length : 1));
-  };
-
-  const getTierForPath = (pathStr) => {
-    const p = pathStr.toLowerCase();
-    if (p.includes('pages/') || p.includes('component') || p.endsWith('.jsx') || p.endsWith('.tsx')) return 0;
-    if (p.includes('routes/')) return 1;
-    if (p.includes('controllers/')) return 2;
-    if (p.includes('models/') || p.includes('db/')) return 3;
-    return 4;
-  };
-
-  // Demo Workspace: Scan actual local files on disk
-  if (decodedRepoFullName === 'demo' || (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo')) {
+  if (isLocalRepoId(decodedRepoFullName)) {
     try {
-      let rootDir = path.resolve(__dirname, '../../../../');
-      if (!fs.existsSync(path.join(rootDir, 'apps'))) {
-        rootDir = path.resolve(__dirname, '../../../');
-      }
-      const scanDirs = [
-        path.join(rootDir, 'apps', 'api', 'src'),
-        path.join(rootDir, 'apps', 'web', 'src'),
-        path.join(rootDir, 'packages', 'worker', 'src')
-      ];
+      const [gitTelemetry, workspace] = await Promise.all([
+        getLocalGitTelemetry(),
+        Promise.resolve(scanLocalWorkspaceFiles())
+      ]);
+      const churnByPath = new Map(gitTelemetry.hotspots.map(h => [h.path, h]));
 
-      const scanned = [];
+      const scanned = workspace.codeFiles
+        .filter(f => f.path.startsWith('apps/') || f.path.startsWith('packages/'))
+        .slice(0, 55)
+        .map(f => {
+          const churnEntry = churnByPath.get(f.path);
+          const debtHours = (f.complexity > 10 ? f.complexity * 0.22 : f.complexity * 0.1).toFixed(1);
+          let risk = 'low';
+          if (f.complexity > 14 || f.loc > 450) risk = 'high';
+          else if (f.complexity > 7 || f.loc > 180) risk = 'med';
 
-      const walk = (dir) => {
-        if (!fs.existsSync(dir)) return;
-        const entries = fs.readdirSync(dir, { withFileTypes: true });
-        for (const entry of entries) {
-          const fullPath = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            if (!['node_modules', 'dist', '.git', 'build', '.next', 'assets'].includes(entry.name)) {
-              walk(fullPath);
-            }
-          } else if (entry.isFile() && /\.(js|jsx|ts|tsx)$/.test(entry.name)) {
-            if (entry.name === 'repos.controller.js') continue;
-            const relativePath = path.relative(rootDir, fullPath).replace(/\\/g, '/');
-            try {
-              const content = fs.readFileSync(fullPath, 'utf-8');
-              const lines = content.split('\n');
-              const loc = lines.filter(l => l.trim().length > 0 && !l.trim().startsWith('//')).length;
-              const complexity = computeComplexity(content);
-              const debtHours = (complexity > 10 ? (complexity * 0.22) : (complexity * 0.1)).toFixed(1);
+          let recommendation = 'Clean modular structure';
+          if (f.path.includes('controller')) recommendation = risk === 'high' ? 'Split large controller into domain services' : 'Controller within complexity limits';
+          else if (f.path.includes('pages/')) recommendation = risk === 'high' ? 'Extract sub-components or custom hooks' : 'UI tier decoupled';
+          else if (f.path.includes('models/')) recommendation = 'Mongoose schema definition';
+          else if (f.path.includes('worker')) recommendation = 'BullMQ background queue processor';
 
-              let risk = 'low';
-              if (complexity > 14 || loc > 450) risk = 'high';
-              else if (complexity > 7 || loc > 180) risk = 'med';
-
-              let recommendation = 'Optimal - clean modular structure';
-              if (relativePath.includes('controller')) recommendation = risk === 'high' ? 'Decompose monolithic controller into domain service boundaries' : 'Controller adheres to complexity boundary';
-              else if (relativePath.includes('pages/')) recommendation = risk === 'high' ? 'Extract stateful orchestration into sub-components or custom hooks' : 'Presentation tier decoupled';
-              else if (relativePath.includes('models/')) recommendation = 'Mongoose schema active with index constraints';
-              else if (relativePath.includes('worker')) recommendation = 'BullMQ background processor sandboxed with async queue';
-
-              scanned.push({
-                name: entry.name,
-                path: relativePath,
-                loc,
-                complexity,
-                churn: `${Math.min(22, Math.max(3, Math.round(complexity * 0.6 + loc / 60)))} commits`,
-                contributors: complexity > 14 ? 4 : complexity > 7 ? 3 : 2,
-                debt: `${debtHours} hrs`,
-                risk,
-                recommendation,
-                content
-              });
-            } catch (err) {}
-          }
-        }
-      };
-
-      scanDirs.forEach(d => walk(d));
-
-      const totalFiles = scanned.length || 38;
-      const totalLocNum = scanned.reduce((acc, f) => acc + f.loc, 0);
-      const avgComplexityNum = Number((scanned.reduce((acc, f) => acc + f.complexity, 0) / (totalFiles || 1)).toFixed(1));
-      const maintainabilityIndexNum = Math.max(40, Math.min(98, Math.round(171 - 5.2 * Math.log(Math.max(10, totalLocNum / totalFiles)) - 0.23 * avgComplexityNum)));
-      const maintainabilityGradeStr = maintainabilityIndexNum >= 85 ? 'Grade A' : maintainabilityIndexNum >= 70 ? 'Grade B' : 'Grade C';
-      const hotspotsCountNum = scanned.filter(f => f.risk === 'high').length;
-
-      // Tier-based structured layout for consistent engineering visuals
-      const tierCounters = [0, 0, 0, 0, 0];
-      const nodes = scanned.map(file => {
-        const tier = getTierForPath(file.path);
-        const colX = tier * 280 + 40;
-        const rowY = tierCounters[tier] * 110 + 40;
-        tierCounters[tier]++;
-
-        return {
-          id: file.path,
-          type: 'dependencyNode',
-          position: { x: colX, y: rowY },
-          data: {
-            label: file.name,
-            name: file.name,
-            path: file.path,
-            loc: file.loc,
-            complexity: file.complexity,
-            color: getColorForPath(file.path)
-          }
-        };
-      });
-
-      const edges = [];
-      scanned.forEach(source => {
-        scanned.forEach(target => {
-          if (source.path === target.path) return;
-          const targetBase = target.name.replace(/\.[^/.]+$/, '');
-          if (source.content.includes(`/${targetBase}`) || 
-              source.content.includes(`'${targetBase}'`) || 
-              source.content.includes(`"${targetBase}"`)) {
-            edges.push({
-              id: `e-${source.path}-${target.path}`,
-              source: source.path,
-              target: target.path,
-              type: 'smoothstep',
-              animated: false,
-              style: { stroke: getColorForPath(source.path), strokeWidth: 1.5, opacity: 0.65 }
-            });
-          }
+          return {
+            name: f.name,
+            path: f.path,
+            loc: f.loc,
+            complexity: f.complexity,
+            churn: `${churnEntry?.changes || 1} commits`,
+            contributors: churnEntry?.contributors || 1,
+            debt: `${debtHours} hrs`,
+            risk,
+            recommendation,
+            content: f.content
+          };
         });
-      });
 
-      const fileMetrics = scanned.map(({ content, ...rest }) => rest).sort((a, b) => b.complexity - a.complexity);
-
-      return res.json({
-        nodes,
-        edges,
-        metrics: {
-          totalFiles,
-          totalLoc: totalLocNum > 1000 ? `${(totalLocNum / 1000).toFixed(1)}K` : `${totalLocNum}`,
-          rawLoc: totalLocNum,
-          avgComplexity: avgComplexityNum,
-          maintainabilityIndex: maintainabilityIndexNum,
-          maintainabilityGrade: maintainabilityGradeStr,
-          hotspotsCount: hotspotsCountNum
-        },
-        fileMetrics
-      });
+      return res.json(buildGraphFromScannedFiles(scanned));
     } catch (err) {
-      console.error('Error generating local codebase metrics:', err);
+      console.error('Error scanning local codebase:', err);
+      return res.status(500).json({ error: 'Failed to analyze local codebase' });
     }
   }
 
   try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
+    const { accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { owner, repo } = parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
 
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username;
-      repo = parts[0];
-    }
-
-    // Fetch default branch
-    const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
-    
-    // Fetch Git Tree
-    const { data: treeData } = await octokit.rest.git.getTree({ owner, repo, tree_sha: repoData.default_branch, recursive: 'true' });
-    
-    // Filter for code files (js, jsx, ts, tsx, py, go), exclude node_modules and build dirs
-    const codeFiles = treeData.tree
-      .filter(f => f.type === 'blob' && /\.(js|ts|jsx|tsx|py|go)$/.test(f.path) && !f.path.includes('node_modules') && !f.path.includes('dist') && !f.path.includes('.next'))
-      .slice(0, 45);
-
-    if (codeFiles.length === 0) {
-      return res.json({
-        nodes: [],
-        edges: [],
-        metrics: { totalFiles: 0, totalLoc: '0', avgComplexity: 0, maintainabilityIndex: 100, maintainabilityGrade: 'Grade A', hotspotsCount: 0 },
-        fileMetrics: []
+    const result = await withOctokit(accessToken, async (octokit) => {
+      const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
+      const { data: treeData } = await octokit.rest.git.getTree({
+        owner,
+        repo,
+        tree_sha: repoData.default_branch,
+        recursive: 'true'
       });
-    }
 
-    const scanned = [];
+      const codeFiles = (treeData.tree || [])
+        .filter(f =>
+          f.type === 'blob' &&
+          /\.(js|ts|jsx|tsx|py|go|cpp|hpp|h|c)$/.test(f.path) &&
+          !f.path.includes('node_modules/') &&
+          !f.path.includes('dist/') &&
+          !f.path.includes('.next/') &&
+          !f.path.includes('3rdparty/')
+        )
+        .slice(0, 40);
 
-    // Parse files content for real metrics
-    await Promise.all(codeFiles.map(async (file) => {
-      try {
-        const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: file.path });
-        const content = Buffer.from(fileData.content, 'base64').toString('utf-8');
-        const lines = content.split('\n');
-        const loc = lines.filter(l => l.trim().length > 0 && !l.trim().startsWith('//')).length;
-        const complexity = computeComplexity(content);
-        const debtHours = (complexity > 10 ? (complexity * 0.22) : (complexity * 0.1)).toFixed(1);
+      if (codeFiles.length === 0) {
+        return {
+          nodes: [],
+          edges: [],
+          metrics: { totalFiles: 0, totalLoc: '0', avgComplexity: 0, maintainabilityIndex: 100, maintainabilityGrade: 'Grade A', hotspotsCount: 0 },
+          fileMetrics: []
+        };
+      }
 
-        let risk = 'low';
-        if (complexity > 14 || loc > 450) risk = 'high';
-        else if (complexity > 7 || loc > 180) risk = 'med';
+      const scanned = [];
+      await Promise.all(codeFiles.map(async (file) => {
+        try {
+          const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: file.path });
+          if (!fileData?.content) return;
+          const content = Buffer.from(fileData.content, 'base64').toString('utf8');
+          const loc = content.split('\n').filter(l => l.trim().length > 0 && !l.trim().startsWith('//')).length;
+          const complexity = computeComplexity(content);
+          const debtHours = (complexity > 10 ? complexity * 0.22 : complexity * 0.1).toFixed(1);
 
-        const fileName = file.path.split('/').pop();
-        let recommendation = 'Optimal - clean modular structure';
-        if (file.path.includes('controller')) recommendation = risk === 'high' ? 'Decompose controller into modular service handlers' : 'Controller within complexity limits';
-        else if (file.path.includes('page') || file.path.includes('component')) recommendation = risk === 'high' ? 'Extract stateful components into sub-views' : 'Clean UI layer';
-        else if (risk === 'high') recommendation = 'Refactor complex control flow to lower cyclomatic count';
+          let risk = 'low';
+          if (complexity > 14 || loc > 450) risk = 'high';
+          else if (complexity > 7 || loc > 180) risk = 'med';
 
-        scanned.push({
-          name: fileName,
-          path: file.path,
-          loc,
-          complexity,
-          churn: `${Math.min(20, Math.max(2, Math.round(complexity * 0.7 + loc / 70)))} commits`,
-          contributors: complexity > 12 ? 3 : 2,
-          debt: `${debtHours} hrs`,
-          risk,
-          recommendation,
-          content
-        });
-      } catch (e) {}
-    }));
+          const fileName = file.path.split('/').pop();
+          let recommendation = 'Clean modular structure';
+          if (file.path.includes('controller')) recommendation = risk === 'high' ? 'Decompose controller into domain services' : 'Controller within complexity limits';
+          else if (file.path.includes('page') || file.path.includes('component')) recommendation = risk === 'high' ? 'Extract stateful logic into hooks' : 'Clean UI layer';
+          else if (risk === 'high') recommendation = 'Refactor complex control flow to reduce cyclomatic complexity';
 
-    const totalFiles = scanned.length || codeFiles.length;
-    const totalLocNum = scanned.reduce((acc, f) => acc + f.loc, 0);
-    const avgComplexityNum = Number((scanned.reduce((acc, f) => acc + f.complexity, 0) / (totalFiles || 1)).toFixed(1));
-    const maintainabilityIndexNum = Math.max(40, Math.min(98, Math.round(171 - 5.2 * Math.log(Math.max(10, totalLocNum / (totalFiles || 1))) - 0.23 * avgComplexityNum)));
-    const maintainabilityGradeStr = maintainabilityIndexNum >= 85 ? 'Grade A' : maintainabilityIndexNum >= 70 ? 'Grade B' : 'Grade C';
-    const hotspotsCountNum = scanned.filter(f => f.risk === 'high').length;
-
-    // Structured architectural tier coordinates
-    const tierCounters = [0, 0, 0, 0, 0];
-    const nodes = scanned.map((file) => {
-      const tier = getTierForPath(file.path);
-      const colX = tier * 280 + 40;
-      const rowY = tierCounters[tier] * 110 + 40;
-      tierCounters[tier]++;
-
-      return {
-        id: file.path,
-        type: 'dependencyNode',
-        position: { x: colX, y: rowY },
-        data: {
-          label: file.name,
-          name: file.name,
-          path: file.path,
-          loc: file.loc,
-          complexity: file.complexity,
-          color: getColorForPath(file.path)
-        }
-      };
-    });
-
-    const edges = [];
-    scanned.forEach(source => {
-      scanned.forEach(target => {
-        if (source.path === target.path) return;
-        const targetBase = target.name.replace(/\.[^/.]+$/, '');
-        if (source.content.includes(`/${targetBase}`) || 
-            source.content.includes(`'${targetBase}'`) || 
-            source.content.includes(`"${targetBase}"`)) {
-          edges.push({
-            id: `e-${source.path}-${target.path}`,
-            source: source.path,
-            target: target.path,
-            type: 'smoothstep',
-            animated: false,
-            style: { stroke: getColorForPath(source.path), strokeWidth: 1.5, opacity: 0.65 }
+          scanned.push({
+            name: fileName,
+            path: file.path,
+            loc,
+            complexity,
+            churn: `${Math.max(1, Math.round(complexity * 0.6))} est.`,
+            contributors: 1,
+            debt: `${debtHours} hrs`,
+            risk,
+            recommendation,
+            content
           });
-        }
-      });
+        } catch (_) {}
+      }));
+
+      return buildGraphFromScannedFiles(scanned);
     });
 
-    const fileMetrics = scanned.map(({ content, ...rest }) => rest).sort((a, b) => b.complexity - a.complexity);
-
-    res.json({
-      nodes,
-      edges,
-      metrics: {
-        totalFiles,
-        totalLoc: totalLocNum > 1000 ? `${(totalLocNum / 1000).toFixed(1)}K` : `${totalLocNum}`,
-        rawLoc: totalLocNum,
-        avgComplexity: avgComplexityNum,
-        maintainabilityIndex: maintainabilityIndexNum,
-        maintainabilityGrade: maintainabilityGradeStr,
-        hotspotsCount: hotspotsCountNum
-      },
-      fileMetrics
-    });
+    res.json(result);
   } catch (error) {
-    console.error('Error fetching codebase stats:', error);
-    res.status(500).json({ error: 'Failed to fetch codebase stats' });
+    console.error('Error fetching codebase stats:', error.message);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to fetch codebase stats' });
   }
 };
 
 const getFileDetails = async (req, res) => {
-  const { id } = req.params;
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
   const filePath = req.query.path;
-  const decodedRepoFullName = decodeURIComponent(id);
-  
   if (!filePath) return res.status(400).json({ error: 'Path is required' });
 
-  // Handle Demo Workspace or Local Disk Lookup First
-  let rootDir = path.resolve(__dirname, '../../../../');
-  if (!fs.existsSync(path.join(rootDir, 'apps'))) {
-    rootDir = path.resolve(__dirname, '../../../');
-  }
-
   const normalizedPath = filePath.replace(/\\/g, '/').replace(/^\/+/, '');
-  const candidatePaths = [
-    path.join(rootDir, normalizedPath),
-    path.join(rootDir, 'apps', 'web', normalizedPath),
-    path.join(rootDir, 'apps', 'api', normalizedPath),
-    path.join(rootDir, 'packages', 'worker', normalizedPath)
-  ];
 
-  const foundDiskPath = candidatePaths.find(p => fs.existsSync(p) && fs.statSync(p).isFile());
+  if (isLocalRepoId(decodedRepoFullName)) {
+    const rootDir = getLocalRepoRoot();
+    const candidatePaths = [
+      path.join(rootDir, normalizedPath),
+      path.join(rootDir, 'apps', 'web', normalizedPath),
+      path.join(rootDir, 'apps', 'api', normalizedPath),
+      path.join(rootDir, 'apps', 'worker', normalizedPath),
+      path.join(rootDir, 'packages', 'shared', normalizedPath)
+    ];
+    const foundDiskPath = candidatePaths.find(p => p.startsWith(rootDir) && fs.existsSync(p) && fs.statSync(p).isFile());
+    if (!foundDiskPath) {
+      return res.status(404).json({ error: 'File not found in local workspace' });
+    }
 
-  if (decodedRepoFullName === 'demo' || foundDiskPath) {
-    if (foundDiskPath) {
-      try {
-        const content = fs.readFileSync(foundDiskPath, 'utf-8');
-        const lines = content.split('\n').length;
-        const baseName = path.basename(foundDiskPath);
-        
-        let explanation = `Core application component (${baseName}) handling repository intelligence and reactive UI state.`;
-        if (foundDiskPath.endsWith('.jsx') || foundDiskPath.endsWith('.tsx')) {
-          explanation = `Interactive UI view module (${baseName}) implementing responsive analytics, engineering metrics, and data visualizations.`;
-        } else if (foundDiskPath.includes('routes')) {
-          explanation = `REST API routing controller (${baseName}) providing authenticated endpoints for repository telemetry and metrics.`;
-        } else if (foundDiskPath.includes('models')) {
-          explanation = `Mongoose schema model (${baseName}) defining persistence collections, schema validations, and relational indexes.`;
-        } else if (foundDiskPath.includes('worker')) {
-          explanation = `Asynchronous background worker processor (${baseName}) consuming BullMQ jobs for GitHub sync pipelines.`;
+    try {
+      const content = fs.readFileSync(foundDiskPath, 'utf8');
+      const relFromRoot = path.relative(rootDir, foundDiskPath).replace(/\\/g, '/');
+      const gitRaw = await execFileAsync('git', ['log', '-n', '10', '--follow', '--pretty=format:%H|%an|%aI|%s', '--', relFromRoot], {
+        cwd: rootDir,
+        windowsHide: true
+      }).then(r => r.stdout).catch(() => '');
+
+      const commitLines = gitRaw.split(/\r?\n/).filter(Boolean);
+      const contributors = new Set();
+      const recentCommits = [];
+      for (const line of commitLines) {
+        const [sha, author, date, ...msgParts] = line.split('|');
+        contributors.add(author);
+        if (recentCommits.length < 4) {
+          recentCommits.push({ sha: sha.slice(0, 7), author, date, message: msgParts.join('|') });
         }
-
-        const changes = Math.max(3, Math.min(25, Math.floor(lines / 20)));
-        const contributors = Math.max(1, Math.min(5, Math.floor(changes / 3)));
-
-        return res.json({
-          path: normalizedPath,
-          content,
-          changes,
-          contributors,
-          explanation,
-          referencedBy: ['apps/web/src/pages/Codebase.jsx', 'apps/api/src/routes/repos.routes.js'],
-          recentCommits: [
-            { message: `feat: improve ${baseName} reactive performance and caching`, date: new Date().toISOString(), sha: '7f2a1b' },
-            { message: `refactor: optimize ${baseName} modular dependencies`, date: new Date(Date.now() - 86400000).toISOString(), sha: '4c9e82' }
-          ]
-        });
-      } catch (diskErr) {
-        console.error('Error reading local file:', diskErr);
       }
+
+      const baseName = path.basename(foundDiskPath);
+      let explanation = '';
+      try {
+        const prompt = `Explain the purpose of ${relFromRoot} in GitPulse in under 2 concise sentences.\n\nCode:\n${content.substring(0, 2200)}`;
+        explanation = await generateInsight(prompt, `Explain file ${baseName}`, `File: ${relFromRoot}`);
+      } catch (_) {}
+
+      if (!explanation) {
+        explanation = `Source module ${baseName} (${content.split('\n').length} lines) inside ${relFromRoot}.`;
+      }
+
+      return res.json({
+        path: relFromRoot,
+        content,
+        changes: commitLines.length || 1,
+        contributors: contributors.size || 1,
+        explanation,
+        referencedBy: [],
+        recentCommits
+      });
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to read local file: ' + err.message });
     }
   }
 
   try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
+    const { accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { owner, repo } = parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
 
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username;
-      repo = parts[0];
-    }
+    const payload = await withOctokit(accessToken, async (octokit) => {
+      const [{ data: commits }, { data: fileData }] = await Promise.all([
+        octokit.rest.repos.listCommits({ owner, repo, path: normalizedPath, per_page: 30 }).catch(() => ({ data: [] })),
+        octokit.rest.repos.getContent({ owner, repo, path: normalizedPath })
+      ]);
 
-    // Fetch commit history for this file
-    const { data: commits } = await octokit.rest.repos.listCommits({ owner, repo, path: normalizedPath, per_page: 100 });
-    const changes = commits.length;
-    const contributors = new Set(commits.filter(c => c.author).map(c => c.author.login)).size;
+      const content = Buffer.from(fileData.content || '', 'base64').toString('utf8');
+      const changes = commits.length;
+      const contributors = new Set(commits.filter(c => c.author).map(c => c.author.login)).size;
+      const baseName = path.basename(normalizedPath);
 
-    // Fetch file content
-    const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: normalizedPath });
-    const content = Buffer.from(fileData.content, 'base64').toString('utf-8');
+      let explanation = '';
+      try {
+        const prompt = `Explain the purpose of ${normalizedPath} in ${owner}/${repo} in under 2 concise sentences.\n\nCode:\n${content.substring(0, 2200)}`;
+        explanation = await generateInsight(prompt, `Explain file ${baseName}`, `File: ${normalizedPath} in ${owner}/${repo}`);
+      } catch (_) {}
 
-    const baseName = path.basename(normalizedPath);
-    let explanation = '';
-
-    try {
-      const prompt = `You are an expert developer. Explain the purpose and role of this file in ${owner}/${repo} based on its path (${normalizedPath}) and code. Keep the explanation under 2 sentences, concise and professional.\n\nCode:\n${content.substring(0, 2500)}`;
-      explanation = await generateInsight(prompt, `Explain file ${baseName}`, `File: ${normalizedPath} in ${owner}/${repo}`);
-    } catch (aiErr) {
-      console.warn('AI explanation error:', aiErr.message);
-    }
-
-    if (!explanation || explanation.startsWith('File ') || explanation.includes('not available')) {
-      if (normalizedPath.endsWith('.jsx') || normalizedPath.endsWith('.tsx')) {
-        explanation = `React UI component (${baseName}) rendering user interface controls, layout structures, and reactive presentation state.`;
-      } else if (normalizedPath.includes('route')) {
-        explanation = `API route handler (${baseName}) configuring endpoint routes, middleware chains, and HTTP request routing.`;
-      } else if (normalizedPath.includes('controller')) {
-        explanation = `Controller module (${baseName}) orchestrating business logic, domain services, and database queries.`;
-      } else if (normalizedPath.includes('model') || normalizedPath.includes('schema')) {
-        explanation = `Database model (${baseName}) managing persistence schemas, entity validations, and collection definitions.`;
-      } else {
-        explanation = `Source code module (${baseName}) implementing specialized functionality for ${owner}/${repo}.`;
+      if (!explanation) {
+        explanation = `Source code module ${baseName} in ${owner}/${repo}.`;
       }
-    }
 
-    const recentCommits = commits.slice(0, 3).map(c => ({
-       message: c.commit.message,
-       date: c.commit.author.date,
-       sha: c.sha
-    }));
-
-    res.json({
-      path: normalizedPath,
-      content,
-      changes,
-      contributors: contributors || 1,
-      explanation,
-      referencedBy: ['Live AST mapping active'],
-      recentCommits
+      return {
+        path: normalizedPath,
+        content,
+        changes,
+        contributors: contributors || 1,
+        explanation,
+        referencedBy: [],
+        recentCommits: commits.slice(0, 4).map(c => ({
+          message: c.commit.message,
+          date: c.commit.author?.date,
+          sha: c.sha.slice(0, 7)
+        }))
+      };
     });
 
+    res.json(payload);
   } catch (error) {
-    console.error('Error fetching file details:', error);
-    res.json({
-      path: normalizedPath,
-      content: '// File content not accessible via GitHub API or repository is private',
-      changes: 1,
-      contributors: 1,
-      explanation: 'File telemetry unavailable.',
-      referencedBy: [],
-      recentCommits: []
-    });
+    console.error('Error fetching file details:', error.message);
+    res.status(error.status || 500).json({ error: 'Failed to fetch file details: ' + error.message });
   }
 };
 
 const getRepoHotspots = async (req, res) => {
-  const { id } = req.params;
-  const decodedRepoFullName = decodeURIComponent(id);
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
 
-  if (decodedRepoFullName === 'demo' || (process.env.MOCK_MODE === 'true' && req.user && req.user.githubId === 'demo-user-123')) {
-    return res.json({
-      hotspots: [
-        { name: 'Database.jsx', path: 'apps/web/src/pages/Database.jsx', changes: 14, contributors: 4, loc: 448, risk: 'high', complexity: 14.8, churnRate: 'Active Iteration' },
-        { name: 'Codebase.jsx', path: 'apps/web/src/pages/Codebase.jsx', changes: 11, contributors: 3, loc: 278, risk: 'high', complexity: 11.2, churnRate: 'Feature Expansion' },
-        { name: 'Dashboard.jsx', path: 'apps/web/src/pages/Dashboard.jsx', changes: 9, contributors: 3, loc: 320, risk: 'med', complexity: 9.4, churnRate: 'UI Polish' },
-        { name: 'Overview.jsx', path: 'apps/web/src/pages/Overview.jsx', changes: 7, contributors: 2, loc: 260, risk: 'med', complexity: 7.1, churnRate: 'Telemetry Engine' },
-        { name: 'repos.routes.js', path: 'apps/api/src/routes/repos.routes.js', changes: 5, contributors: 2, loc: 40, risk: 'med', complexity: 4.2, churnRate: 'API Routing' },
-        { name: 'User.js', path: 'apps/api/src/models/User.js', changes: 4, contributors: 2, loc: 45, risk: 'low', complexity: 3.1, churnRate: 'Schema Freeze' },
-        { name: 'worker.js', path: 'packages/worker/src/index.js', changes: 3, contributors: 1, loc: 180, risk: 'low', complexity: 5.4, churnRate: 'Low Churn' }
-      ]
-    });
+  if (isLocalRepoId(decodedRepoFullName)) {
+    try {
+      const gitTelemetry = await getLocalGitTelemetry();
+      return res.json({ hotspots: gitTelemetry.hotspots });
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to compute local git hotspots: ' + err.message });
+    }
   }
 
   try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
+    const { accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { owner, repo } = parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
 
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username;
-      repo = parts[0];
-    }
+    const hotspots = await withOctokit(accessToken, async (octokit) => {
+      const { data: commits } = await octokit.rest.repos.listCommits({ owner, repo, per_page: 25 });
+      const detailedCommits = await Promise.all(
+        commits.slice(0, 12).map(c => octokit.rest.repos.getCommit({ owner, repo, ref: c.sha }).catch(() => null))
+      );
 
-    // Fetch last 30 commits
-    const { data: commits } = await octokit.rest.repos.listCommits({ owner, repo, per_page: 30 });
-    
-    // We must fetch individual commit details to see which files were modified
-    // To avoid rate limits, we'll only deeply inspect the last 15 commits
-    const detailedCommits = await Promise.all(
-      commits.slice(0, 15).map(c => octokit.rest.repos.getCommit({ owner, repo, ref: c.sha }))
-    );
-
-    const fileMap = {};
-
-    detailedCommits.forEach(commit => {
-      const author = commit.data.author?.login || 'unknown';
-      commit.data.files?.forEach(file => {
-        if (!fileMap[file.filename]) {
-          fileMap[file.filename] = { 
-            name: file.filename.split('/').pop(), 
-            path: file.filename, 
-            changes: 0, 
-            contributorsSet: new Set(), 
-            loc: 0 
-          };
-        }
-        fileMap[file.filename].changes += 1;
-        fileMap[file.filename].contributorsSet.add(author);
-        fileMap[file.filename].loc += (file.additions + file.deletions);
+      const fileMap = {};
+      detailedCommits.filter(Boolean).forEach(commit => {
+        const author = commit.data.author?.login || commit.data.commit?.author?.name || 'unknown';
+        (commit.data.files || []).forEach(file => {
+          if (!fileMap[file.filename]) {
+            fileMap[file.filename] = {
+              name: file.filename.split('/').pop(),
+              path: file.filename,
+              changes: 0,
+              contributorsSet: new Set(),
+              loc: 0
+            };
+          }
+          fileMap[file.filename].changes += 1;
+          fileMap[file.filename].contributorsSet.add(author);
+          fileMap[file.filename].loc += (file.additions || 0) + (file.deletions || 0);
+        });
       });
+
+      return Object.values(fileMap)
+        .map(f => ({
+          name: f.name,
+          path: f.path,
+          changes: f.changes,
+          contributors: f.contributorsSet.size,
+          loc: f.loc || 50,
+          risk: f.changes >= 4 ? 'high' : (f.changes >= 2 ? 'med' : 'low'),
+          complexity: Number(((f.changes * 1.2) + Math.min(10, f.loc / 50)).toFixed(1))
+        }))
+        .sort((a, b) => b.changes - a.changes || b.loc - a.loc)
+        .slice(0, 12);
     });
 
-    const data = Object.values(fileMap).map(f => ({
-      name: f.name,
-      path: f.path,
-      changes: f.changes,
-      contributors: f.contributorsSet.size,
-      loc: f.loc || 50,
-      risk: f.changes >= 4 ? 'high' : (f.changes === 3 ? 'med' : 'low'),
-      complexity: Number(((f.changes * 1.2) + Math.min(10, f.loc / 50)).toFixed(1))
-    })).sort((a, b) => b.changes - a.changes).slice(0, 10);
-
-    // Default if repo has barely any commits
-    if (data.length === 0) {
-       data.push({ name: 'index.js', path: 'index.js', changes: 1, contributors: 1, loc: 50, risk: 'low', complexity: 2.0 });
-    }
-
-    res.json({ hotspots: data });
+    res.json({ hotspots });
   } catch (error) {
-    console.error('Error fetching hotspots:', error);
-    res.status(500).json({ error: 'Failed to fetch hotspots' });
+    console.error('Error fetching hotspots:', error.message);
+    res.status(error.status || 500).json({ error: error.message || 'Failed to fetch hotspots' });
   }
 };
 
-const getRepoArchitecture = async (req, res) => {
-  const { id } = req.params;
-  const decodedRepoFullName = decodeURIComponent(id);
+function buildDynamicArchitecture(repoName, allDeps, treeFiles) {
+  const nodes = [];
+  const edges = [];
+  const tiers = [];
 
-  // Helper to build rich architectural models
-  const buildArchitecture = (repoName, context) => {
-    const {
-      isCodePair = false,
-      isGitPulse = false,
-      clientDeps = {},
-      serverDeps = {},
-      allDeps = {},
-      dockerServices = [],
-      hasArchDoc = false,
-      treeFiles = []
-    } = context;
+  const hasNext = Boolean(allDeps.next);
+  const hasReact = Boolean(allDeps.react || treeFiles.some(f => /\.(jsx|tsx)$/.test(f)));
+  const hasExpress = Boolean(allDeps.express || allDeps.fastify || treeFiles.some(f => f.includes('routes/') || f.includes('controllers/')));
+  const hasWorker = Boolean(allDeps.bullmq || allDeps.bull || treeFiles.some(f => f.includes('worker')));
+  const hasMongo = Boolean(allDeps.mongoose || allDeps.mongodb);
+  const hasSql = Boolean(allDeps.pg || allDeps.prisma || allDeps.mysql2 || allDeps.sequelize);
+  const hasRedis = Boolean(allDeps.redis || allDeps.ioredis || allDeps.bullmq);
+  const hasCpp = treeFiles.some(f => /cmakelists\.txt$/i.test(f) || /\.(cpp|hpp|cc)$/.test(f));
+  const hasPython = treeFiles.some(f => f.endsWith('requirements.txt') || f.endsWith('pyproject.toml') || f.endsWith('.py'));
+  const hasAi = Boolean(allDeps['@google/genai'] || allDeps['@google/generative-ai'] || allDeps.openai);
 
-    const nodes = [];
-    const edges = [];
-    const tiers = [];
-
-    // 1. CodePair specific or Collaborative Realtime App
-    if (isCodePair || clientDeps['@monaco-editor/react'] || clientDeps['simple-peer'] || allDeps['@monaco-editor/react'] || repoName.toLowerCase().includes('codepair')) {
-      nodes.push(
-        {
-          id: 'client-ui',
-          type: 'architectureNode',
-          data: {
-            label: 'Collaborative Editor Client',
-            name: 'Collaborative Editor Client',
-            category: 'PRESENTATION & UI',
-            badge: 'Port 5173 / Client',
-            color: '#06b6d4',
-            icon: 'layout',
-            tech: ['React 18', 'Monaco Editor', 'WebRTC Video Mesh', 'TailwindCSS', 'Socket.io Client'],
-            responsibilities: [
-              'Real-time collaborative code editor with Monaco cursor decorations',
-              'P2P WebRTC video calling mesh network without server video relay',
-              'Optimistic chat panel with smooth auto-scroll tracking'
-            ],
-            files: ['client/src/components/Editor.jsx', 'client/src/components/VideoGrid.jsx', 'client/src/hooks/useWebRTC.jsx']
-          }
-        },
-        {
-          id: 'realtime-gateway',
-          type: 'architectureNode',
-          data: {
-            label: 'Socket.io Realtime & Signaling Hub',
-            name: 'Socket.io Realtime & Signaling Hub',
-            category: 'REALTIME & SIGNALING',
-            badge: 'Port 5000 / WebSocket',
-            color: '#8b5cf6',
-            icon: 'zap',
-            tech: ['Socket.io Server', 'WebRTC Signaling Relay', 'Cursor Broadcast', 'Room Presence'],
-            responsibilities: [
-              'Bi-directional WebSocket transport for low-latency keystrokes',
-              'WebRTC SDP Offer/Answer signaling relay between peers',
-              'Broadcasts cursor position transforms with throttled events'
-            ],
-            files: ['server/server.js', 'server/socket.js', 'server/routes/roomRoutes.js']
-          }
-        },
-        {
-          id: 'api-gateway',
-          type: 'architectureNode',
-          data: {
-            label: 'Express REST & Auth Gateway',
-            name: 'Express REST & Auth Gateway',
-            category: 'API & SECURITY',
-            badge: 'Port 5000 / REST',
-            color: '#3b82f6',
-            icon: 'shield',
-            tech: ['Express.js', 'JWT Auth Middleware', 'Bcrypt.js', 'Nodemailer 6-Digit OTP'],
-            responsibilities: [
-              'Room lifecycle CRUD and ownership security authorization',
-              'User registration flow verified via 6-digit email OTPs',
-              'Token-based stateful authentication and Axios eject interceptors'
-            ],
-            files: ['server/controllers/authController.js', 'server/middleware/authMiddleware.js', 'server/routes/authRoutes.js']
-          }
-        },
-        {
-          id: 'execution-engine',
-          type: 'architectureNode',
-          data: {
-            label: 'Dual-Tier Code Execution Engine',
-            name: 'Dual-Tier Code Execution Engine',
-            category: 'COMPUTE & RUNTIME',
-            badge: 'Native CLI + JDoodle Cloud',
-            color: '#f59e0b',
-            icon: 'cpu',
-            tech: ['child_process.spawn', 'g++ / javac / node Compilers', 'JDoodle API Cloud Fallback'],
-            responsibilities: [
-              'Zero-limit local compilation spawning system-level compilers',
-              'Automatic failover to JDoodle remote containers if compilers absent',
-              'Captures stdout/stderr streams and relays back via EXECUTION_RESULT'
-            ],
-            files: ['server/controllers/compileController.js', 'server/services/jdoodle.js']
-          }
-        },
-        {
-          id: 'ai-assistant',
-          type: 'architectureNode',
-          data: {
-            label: 'Gemini AI Code Assistant',
-            name: 'Gemini AI Code Assistant',
-            category: 'AI & INTELLIGENCE',
-            badge: 'Google Cloud API',
-            color: '#ec4899',
-            icon: 'sparkles',
-            tech: ['@google/generative-ai', 'Gemini Flash Model', 'Prompt Context Orchestration'],
-            responsibilities: [
-              'Context-aware code completion and syntax diagnosis in editor',
-              'Automated error explanation and refactoring suggestions',
-              'Natural language code explanations for collaborative sessions'
-            ],
-            files: ['server/controllers/aiController.js', 'server/services/gemini.js']
-          }
-        },
-        {
-          id: 'database-layer',
-          type: 'architectureNode',
-          data: {
-            label: 'MongoDB & In-Memory State Buffer',
-            name: 'MongoDB & In-Memory State Buffer',
-            category: 'PERSISTENCE LAYER',
-            badge: 'MongoDB Atlas',
-            color: '#10b981',
-            icon: 'database',
-            tech: ['Mongoose 8', 'RAM State Dictionaries', 'Periodic Batch Flush', 'User / Room / OTP Schemas'],
-            responsibilities: [
-              'High-speed in-memory RAM caching for live keystroke low-latency',
-              'Periodic background flushing loop executing batch findOneAndUpdate',
-              'Persistent Mongoose schemas surviving server restarts'
-            ],
-            files: ['server/models/Room.js', 'server/models/User.js', 'server/models/OTP.js']
-          }
-        },
-        {
-          id: 'devops-stack',
-          type: 'architectureNode',
-          data: {
-            label: 'Docker Compose Container Topology',
-            name: 'Docker Compose Container Topology',
-            category: 'CONTAINER & RUNTIME',
-            badge: 'Docker Network Bridge',
-            color: '#6366f1',
-            icon: 'server',
-            tech: ['Docker Compose', 'Node:20 Alpine', 'Port 5173 / 5000 Bridge', 'Volume Mounts'],
-            responsibilities: [
-              'Isolates client and server execution environments in Alpine containers',
-              'Host port forwarding mapping 5173 (client) and 5000 (server)',
-              'Synchronized volume mounts for instant live-reload during dev'
-            ],
-            files: ['docker-compose.yml', 'client/Dockerfile', 'server/Dockerfile']
-          }
-        }
-      );
-
-      edges.push(
-        { id: 'e1', source: 'client-ui', target: 'realtime-gateway', label: 'WebSocket (WS)', animated: true, type: 'smoothstep', style: { stroke: '#06b6d4', strokeWidth: 2 } },
-        { id: 'e2', source: 'client-ui', target: 'api-gateway', label: 'HTTP / REST (JWT)', animated: true, type: 'smoothstep', style: { stroke: '#3b82f6', strokeWidth: 2 } },
-        { id: 'e3', source: 'realtime-gateway', target: 'execution-engine', label: 'EXECUTE_CODE', animated: true, type: 'smoothstep', style: { stroke: '#f59e0b', strokeWidth: 2 } },
-        { id: 'e4', source: 'api-gateway', target: 'ai-assistant', label: 'Gemini SDK', animated: true, type: 'smoothstep', style: { stroke: '#ec4899', strokeWidth: 2 } },
-        { id: 'e5', source: 'realtime-gateway', target: 'database-layer', label: 'Batch Flush', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } },
-        { id: 'e6', source: 'api-gateway', target: 'database-layer', label: 'Mongoose CRUD', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } },
-        { id: 'e7', source: 'devops-stack', target: 'client-ui', label: 'Client (5173)', animated: false, type: 'smoothstep', style: { stroke: '#6366f1', strokeWidth: 1.5, strokeDasharray: '4 4' } },
-        { id: 'e8', source: 'devops-stack', target: 'api-gateway', label: 'Server (5000)', animated: false, type: 'smoothstep', style: { stroke: '#6366f1', strokeWidth: 1.5, strokeDasharray: '4 4' } }
-      );
-
-      tiers.push(
-        { category: 'Presentation & UI', title: 'Collaborative Monaco Workspace', tech: 'React 18 • Monaco • WebRTC Mesh', description: 'Real-time collaborative IDE with remote cursor tracking, P2P video conferencing, and live multi-user room state.', color: '#06b6d4' },
-        { category: 'Transport & Signaling', title: 'WebSocket Realtime Engine', tech: 'Socket.io • WebRTC SDP Relay', description: 'Low-latency bidirectional WebSocket connection multiplexing operational keystroke transforms and WebRTC handshakes.', color: '#8b5cf6' },
-        { category: 'Compute & Sandboxing', title: 'Dual-Tier Compiler Sandbox', tech: 'child_process • g++ / javac • JDoodle Cloud', description: 'Native compilation engine invoking host system compilers with automatic failover to cloud JDoodle API sandbox.', color: '#f59e0b' },
-        { category: 'Persistence Tier', title: 'Hybrid In-Memory & MongoDB', tech: 'MongoDB Mongoose • Periodic Batch Flush', description: 'In-memory dictionaries for zero-lag live collaboration flushed periodically to persistent MongoDB collections.', color: '#10b981' }
-      );
-
-      return {
-        nodes,
-        edges,
-        tiers,
-        architectureType: 'Real-Time Collaborative Distributed Architecture',
-        description: `GitPulse detected a Real-Time Collaborative Architecture in ${repoName}: React 18 + Monaco Editor Client, Socket.io WebSocket Gateway, Express REST API, Dual-Tier Compiler Sandbox, Google Gemini AI, and MongoDB hybrid persistence.`
-      };
-    }
-
-    // 2. GitPulse / Demo Architecture
-    if (isGitPulse || repoName === 'demo' || repoName.toLowerCase().includes('gitpulse')) {
-      nodes.push(
-        {
-          id: 'web-dashboard',
-          type: 'architectureNode',
-          data: {
-            label: 'Engineering Intelligence UI',
-            name: 'Engineering Intelligence UI',
-            category: 'PRESENTATION & CLIENT',
-            badge: 'Port 5173 / Vite',
-            color: '#ec4899',
-            icon: 'layout',
-            tech: ['React 18', 'Vite', 'ReactFlow Vector Canvas', 'Recharts', 'TailwindCSS', 'Zustand'],
-            responsibilities: [
-              'Interactive multi-tiered repository AST dependency visualization',
-              'Live engineering KPIs, cycle time velocity, and DORA telemetry metrics',
-              'Real-time database multi-engine schema exploration and ERD graphs'
-            ],
-            files: ['apps/web/src/pages/Dashboard.jsx', 'apps/web/src/pages/Codebase.jsx', 'apps/web/src/pages/Database.jsx']
-          }
-        },
-        {
-          id: 'api-service',
-          type: 'architectureNode',
-          data: {
-            label: 'Intelligence API Gateway & Controller',
-            name: 'Intelligence API Gateway & Controller',
-            category: 'API & ORCHESTRATION',
-            badge: 'Port 3000 / Express',
-            color: '#3b82f6',
-            icon: 'network',
-            tech: ['Node.js Express', 'Octokit GitHub REST', 'JWT Cookies', 'Passport OAuth', 'AST Parser'],
-            responsibilities: [
-              'Authenticated GitHub OAuth session management and secure JWT cookie issuance',
-              'AST code parsing for cyclomatic complexity and maintainability index calculation',
-              'Multi-engine database schema detection across Mongoose, Redis, and Prisma'
-            ],
-            files: ['apps/api/src/routes/repos.routes.js', 'apps/api/src/controllers/repos.controller.js', 'apps/api/src/config/passport.js']
-          }
-        },
-        {
-          id: 'worker-service',
-          type: 'architectureNode',
-          data: {
-            label: 'BullMQ Async Processing Pipeline',
-            name: 'BullMQ Async Processing Pipeline',
-            category: 'ASYNC WORKER TIER',
-            badge: 'Concurrency 5x',
-            color: '#f59e0b',
-            icon: 'cpu',
-            tech: ['BullMQ 5', 'Redis Streams', 'Octokit Traversal', 'Sandboxed Job Queue'],
-            responsibilities: [
-              'Asynchronous repository commit history ingestion and file churn mapping',
-              'Background queue worker with isolated concurrency thread pools',
-              'Rate-limit resilient GitHub API batching with exponential backoff'
-            ],
-            files: ['packages/worker/src/index.js']
-          }
-        },
-        {
-          id: 'ai-engine',
-          type: 'architectureNode',
-          data: {
-            label: 'Gemini AI Telemetry & Code Explanation',
-            name: 'Gemini AI Telemetry & Code Explanation',
-            category: 'AI & INTELLIGENCE',
-            badge: 'Google Cloud API',
-            color: '#8b5cf6',
-            icon: 'sparkles',
-            tech: ['@google/genai', 'Gemini Flash Model', 'Local Ollama Fallback'],
-            responsibilities: [
-              'Automated AI file purpose explanation and architectural synthesis',
-              'Technical debt impact assessment and refactoring recommendations',
-              'Local Ollama Llama-3 model fallback when cloud quota exhausted'
-            ],
-            files: ['apps/api/src/controllers/repos.controller.js']
-          }
-        },
-        {
-          id: 'mongodb-store',
-          type: 'architectureNode',
-          data: {
-            label: 'MongoDB Telemetry & User Datastore',
-            name: 'MongoDB Telemetry & User Datastore',
-            category: 'PERSISTENCE LAYER',
-            badge: 'Port 27017 / Mongo',
-            color: '#10b981',
-            icon: 'database',
-            tech: ['Mongoose 8', 'BSON Indexing', 'User / Repository / MetricSnapshot Models'],
-            responsibilities: [
-              'Permanent user profile, GitHub encrypted OAuth token storage',
-              'Snapshot history of repository health scores and DORA metric logs',
-              'Relational references between repositories, users, and audit analyses'
-            ],
-            files: ['apps/api/src/models/User.js', 'apps/api/src/models/Repository.js', 'apps/api/src/models/MetricSnapshot.js']
-          }
-        },
-        {
-          id: 'redis-cache',
-          type: 'architectureNode',
-          data: {
-            label: 'Redis L2 Cache & BullMQ Message Broker',
-            name: 'Redis L2 Cache & BullMQ Message Broker',
-            category: 'CACHE & MESSAGE BROKER',
-            badge: 'Port 6379 / Redis',
-            color: '#ef4444',
-            icon: 'layers',
-            tech: ['Redis 7 (ioredis)', 'BullMQ Job Streams', 'Sub-millisecond L2 Cache'],
-            responsibilities: [
-              'L2 cache layer for real-time repository metric snapshots and AST cache',
-              'Persistent message broker storing BullMQ pending and active queue jobs',
-              'Atomic locking and key-value rate limiting counters'
-            ],
-            files: ['apps/api/src/config/redis.js', 'packages/worker/src/index.js']
-          }
-        }
-      );
-
-      edges.push(
-        { id: 'e1', source: 'web-dashboard', target: 'api-service', label: 'REST (JSON / Cookie)', animated: true, type: 'smoothstep', style: { stroke: '#ec4899', strokeWidth: 2 } },
-        { id: 'e2', source: 'api-service', target: 'redis-cache', label: 'BullMQ Queue Push', animated: true, type: 'smoothstep', style: { stroke: '#3b82f6', strokeWidth: 2 } },
-        { id: 'e3', source: 'redis-cache', target: 'worker-service', label: 'Stream Job Pop', animated: true, type: 'smoothstep', style: { stroke: '#f59e0b', strokeWidth: 2 } },
-        { id: 'e4', source: 'api-service', target: 'mongodb-store', label: 'Mongoose Queries', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } },
-        { id: 'e5', source: 'worker-service', target: 'mongodb-store', label: 'Save Snapshot Data', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } },
-        { id: 'e6', source: 'api-service', target: 'ai-engine', label: 'Gemini SDK', animated: true, type: 'smoothstep', style: { stroke: '#8b5cf6', strokeWidth: 2 } }
-      );
-
-      tiers.push(
-        { category: 'Presentation Tier', title: 'React 18 Intelligence Dashboard', tech: 'React 18 • Vite • Tailwind • ReactFlow', description: 'Interactive SPA with vector-based architecture diagrams, file hotspots, and real-time DORA metrics.', color: '#ec4899' },
-        { category: 'API & Gateway', title: 'Express Telemetry Gateway', tech: 'Node.js • Octokit • Passport • JWT', description: 'Stateless OAuth2 gateway parsing repository AST trees, calculating health scores, and querying models.', color: '#3b82f6' },
-        { category: 'Async Worker Tier', title: 'BullMQ Background Worker', tech: 'BullMQ • Redis Streams • Worker Pool', description: 'Decoupled asynchronous worker queue ingesting large repository commit histories and file churn metrics.', color: '#f59e0b' },
-        { category: 'Persistence Tier', title: 'MongoDB & Redis Datastore', tech: 'MongoDB Mongoose • Redis L2 Cache', description: 'Multi-engine datastore combining permanent schema storage (MongoDB) with distributed message queues (Redis).', color: '#10b981' }
-      );
-
-      return {
-        nodes,
-        edges,
-        tiers,
-        architectureType: 'Decoupled Monorepo Architecture (Web + API + Worker)',
-        description: `GitPulse detected a multi-service monorepo architecture: React 18 frontend client, Node.js API gateway, BullMQ asynchronous worker pool, Google Gemini AI, MongoDB persistence, and Redis L2 caching.`
-      };
-    }
-
-    // 3. Generic Repository Auto-Discovery based on detected packages and files
-    const hasNext = allDeps['next'];
-    const hasReact = allDeps['react'] || clientDeps['react'] || treeFiles.some(f => /\.(jsx|tsx)$/.test(f));
-    const hasExpress = allDeps['express'] || serverDeps['express'] || treeFiles.some(f => f.includes('server') || f.includes('api/'));
-    const hasMongo = allDeps['mongoose'] || allDeps['mongodb'] || serverDeps['mongoose'];
-    const hasSql = allDeps['pg'] || allDeps['prisma'] || allDeps['mysql2'] || allDeps['sequelize'];
-    const hasRedis = allDeps['redis'] || allDeps['ioredis'] || allDeps['bullmq'];
-
-    const clientName = hasNext ? 'Next.js Fullstack App' : (hasReact ? 'React SPA Client' : 'Web Frontend Application');
+  if (hasReact || hasNext) {
+    const clientName = hasNext ? 'Next.js Application' : 'React Frontend SPA';
     nodes.push({
       id: 'app-client',
       type: 'architectureNode',
@@ -1257,815 +1123,386 @@ const getRepoArchitecture = async (req, res) => {
         label: clientName,
         name: clientName,
         category: 'PRESENTATION TIER',
-        badge: hasNext ? 'SSR & Client' : 'Client SPA',
-        color: '#06b6d4',
-        icon: 'layout',
-        tech: Object.keys({ ...clientDeps, ...allDeps }).filter(k => ['react', 'next', 'vue', 'tailwindcss', 'vite', 'axios'].includes(k)),
-        responsibilities: ['User interface rendering, client-side routing, and responsive application state.'],
-        files: treeFiles.filter(f => f.includes('src/') || f.includes('client/')).slice(0, 3)
+        badge: hasNext ? 'SSR & Client' : 'React / Vite',
+        color: '#ec4899',
+        tech: Object.keys(allDeps).filter(k => ['react', 'next', 'tailwindcss', 'vite', 'recharts', 'zustand', '@xyflow/react'].includes(k)),
+        responsibilities: ['Interactive UI rendering, routing, and client telemetry state'],
+        files: treeFiles.filter(f => f.includes('pages/') || f.includes('components/') || f.includes('src/')).slice(0, 4)
       }
     });
-
-    if (hasExpress || !hasNext) {
-      nodes.push({
-        id: 'app-api',
-        type: 'architectureNode',
-        data: {
-          label: 'REST API Gateway',
-          name: 'REST API Gateway',
-          category: 'API & BUSINESS LOGIC',
-          badge: 'Server / Backend',
-          color: '#3b82f6',
-          icon: 'network',
-          tech: Object.keys({ ...serverDeps, ...allDeps }).filter(k => ['express', 'fastify', 'jsonwebtoken', 'cors', 'dotenv'].includes(k)),
-          responsibilities: ['Routing endpoints, authentication validation, business domain orchestration.'],
-          files: treeFiles.filter(f => f.includes('routes/') || f.includes('controllers/') || f.includes('server/')).slice(0, 3)
-        }
-      });
-      edges.push({ id: 'e-client-api', source: 'app-client', target: 'app-api', label: 'HTTP / REST', animated: true, type: 'smoothstep', style: { stroke: '#06b6d4', strokeWidth: 2 } });
-    }
-
-    if (hasMongo || hasSql) {
-      const dbLabel = hasMongo && hasSql ? 'MongoDB & Relational SQL' : (hasMongo ? 'MongoDB Persistence' : 'SQL Database (Prisma/PG)');
-      nodes.push({
-        id: 'app-db',
-        type: 'architectureNode',
-        data: {
-          label: dbLabel,
-          name: dbLabel,
-          category: 'PERSISTENCE TIER',
-          badge: hasMongo ? 'Document Store' : 'Relational Store',
-          color: '#10b981',
-          icon: 'database',
-          tech: Object.keys({ ...serverDeps, ...allDeps }).filter(k => ['mongoose', 'mongodb', 'prisma', 'pg', 'mysql2'].includes(k)),
-          responsibilities: ['Schema modeling, query execution, indexing, and persistent state storage.'],
-          files: treeFiles.filter(f => f.includes('models/') || f.includes('db/') || f.includes('schema')).slice(0, 3)
-        }
-      });
-      const dbSource = nodes.find(n => n.id === 'app-api') ? 'app-api' : 'app-client';
-      edges.push({ id: 'e-db', source: dbSource, target: 'app-db', label: 'Data Queries', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } });
-    }
-
-    if (hasRedis) {
-      nodes.push({
-        id: 'app-cache',
-        type: 'architectureNode',
-        data: {
-          label: 'Redis Cache & Queue',
-          name: 'Redis Cache & Queue',
-          category: 'CACHE & REALTIME',
-          badge: 'In-Memory Store',
-          color: '#ef4444',
-          icon: 'layers',
-          tech: ['Redis', 'BullMQ Queue'],
-          responsibilities: ['Sub-millisecond data caching, session store, or asynchronous background queue.'],
-          files: []
-        }
-      });
-      const cacheSource = nodes.find(n => n.id === 'app-api') ? 'app-api' : 'app-client';
-      edges.push({ id: 'e-cache', source: cacheSource, target: 'app-cache', label: 'Cache / PubSub', animated: true, type: 'smoothstep', style: { stroke: '#ef4444', strokeWidth: 2 } });
-    }
-
-    tiers.push(
-      { category: 'Presentation Tier', title: clientName, tech: 'Detected Web Client', description: 'Application presentation and state coordination layer.', color: '#06b6d4' },
-      { category: 'API & Service Tier', title: 'Backend Application Services', tech: 'Node.js Services', description: 'Domain orchestration and authenticated business logic endpoints.', color: '#3b82f6' },
-      { category: 'Persistence Tier', title: 'Database Datastore', tech: hasMongo ? 'MongoDB' : 'SQL Database', description: 'Persistence collections and relational tables.', color: '#10b981' }
-    );
-
-    return {
-      nodes,
-      edges,
-      tiers,
-      architectureType: 'Decoupled Multi-Tier Architecture',
-      description: `GitPulse detected a ${nodes.map(n => n.data.name).join(' + ')} stack in ${repoName}.`
-    };
-  };
-
-  // Demo Workspace: Return full GitPulse Monorepo Architecture
-  if (decodedRepoFullName === 'demo' || (process.env.MOCK_MODE === 'true' && req.user && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo')) {
-    const arch = buildArchitecture('GitPulse / Demo Workspace', { isGitPulse: true });
-    return res.json(arch);
+    tiers.push({ category: 'Presentation Tier', title: clientName, tech: 'React • Tailwind • Vite', description: 'Client interface & visualizations.', color: '#ec4899' });
   }
 
-  try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
-
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username;
-      repo = parts[0];
-    }
-
-    const context = {
-      isCodePair: decodedRepoFullName.toLowerCase().includes('codepair'),
-      clientDeps: {},
-      serverDeps: {},
-      allDeps: {},
-      treeFiles: []
-    };
-
-    // Try fetching manifests
-    const fetchFile = async (filePath) => {
-      try {
-        const { data } = await octokit.rest.repos.getContent({ owner, repo, path: filePath });
-        return Buffer.from(data.content, 'base64').toString('utf-8');
-      } catch (e) {
-        return null;
+  if (hasExpress || (!hasCpp && !hasPython)) {
+    nodes.push({
+      id: 'app-api',
+      type: 'architectureNode',
+      data: {
+        label: 'API Gateway & Services',
+        name: 'API Gateway & Services',
+        category: 'API & ORCHESTRATION',
+        badge: 'REST / Auth',
+        color: '#3b82f6',
+        tech: Object.keys(allDeps).filter(k => ['express', 'fastify', 'passport', 'jsonwebtoken', 'octokit', 'socket.io'].includes(k)),
+        responsibilities: ['REST API routing, authentication, GitHub/OSV/OpenCVE orchestration'],
+        files: treeFiles.filter(f => f.includes('routes/') || f.includes('controllers/') || f.includes('services/')).slice(0, 4)
       }
-    };
-
-    const [rootPkgStr, clientPkgStr, serverPkgStr] = await Promise.all([
-      fetchFile('package.json'),
-      fetchFile('client/package.json'),
-      fetchFile('server/package.json')
-    ]);
-
-    if (rootPkgStr) {
-      try {
-        const p = JSON.parse(rootPkgStr);
-        Object.assign(context.allDeps, p.dependencies || {}, p.devDependencies || {});
-      } catch (e) {}
+    });
+    tiers.push({ category: 'API Service Tier', title: 'REST & Realtime API', tech: 'Express • Socket.IO • Octokit', description: 'Backend routing, telemetry, and vulnerability APIs.', color: '#3b82f6' });
+    if (nodes.find(n => n.id === 'app-client')) {
+      edges.push({ id: 'e-client-api', source: 'app-client', target: 'app-api', label: 'REST + WebSocket', animated: true, type: 'smoothstep', style: { stroke: '#ec4899', strokeWidth: 2 } });
     }
-    if (clientPkgStr) {
-      try {
-        const p = JSON.parse(clientPkgStr);
-        Object.assign(context.clientDeps, p.dependencies || {}, p.devDependencies || {});
-        Object.assign(context.allDeps, context.clientDeps);
-      } catch (e) {}
+  }
+
+  if (hasCpp || hasPython) {
+    const coreTitle = hasCpp && hasPython ? 'Native C++ Core & Python Bindings' : hasCpp ? 'Native C/C++ Engine' : 'Python Application Core';
+    nodes.push({
+      id: 'native-core',
+      type: 'architectureNode',
+      data: {
+        label: coreTitle,
+        name: coreTitle,
+        category: 'COMPUTE & MODULES',
+        badge: hasCpp ? 'CMake / C++' : 'Python',
+        color: '#06b6d4',
+        tech: Object.keys(allDeps).slice(0, 6),
+        responsibilities: ['Core algorithmic modules, native bindings, and build targets'],
+        files: treeFiles.filter(f => /cmakelists\.txt|\.cpp$|\.py$/i.test(f)).slice(0, 4)
+      }
+    });
+    tiers.push({ category: 'Compute Core', title: coreTitle, tech: hasCpp ? 'C++ • CMake' : 'Python', description: 'Core library modules and build targets.', color: '#06b6d4' });
+  }
+
+  if (hasWorker) {
+    nodes.push({
+      id: 'app-worker',
+      type: 'architectureNode',
+      data: {
+        label: 'BullMQ Background Worker',
+        name: 'BullMQ Background Worker',
+        category: 'ASYNC WORKER TIER',
+        badge: 'Queue Processor',
+        color: '#f59e0b',
+        tech: ['BullMQ', 'ioredis', 'OSV.dev', 'OpenCVE'],
+        responsibilities: ['Asynchronous repository sync, AST analysis, and CVE report generation'],
+        files: treeFiles.filter(f => f.includes('worker')).slice(0, 4)
+      }
+    });
+    tiers.push({ category: 'Async Worker Tier', title: 'BullMQ Worker Pool', tech: 'BullMQ • Redis Streams', description: 'Background repository sync & report jobs.', color: '#f59e0b' });
+  }
+
+  if (hasAi) {
+    nodes.push({
+      id: 'app-ai',
+      type: 'architectureNode',
+      data: {
+        label: 'AI Intelligence Engine',
+        name: 'AI Intelligence Engine',
+        category: 'AI & INTELLIGENCE',
+        badge: 'LLM / Ollama',
+        color: '#8b5cf6',
+        tech: ['@google/genai', 'Ollama Local LLM'],
+        responsibilities: ['Context-aware codebase QA and file explanations'],
+        files: treeFiles.filter(f => f.includes('gemini') || f.includes('ai.')).slice(0, 4)
+      }
+    });
+    if (nodes.find(n => n.id === 'app-api')) {
+      edges.push({ id: 'e-api-ai', source: 'app-api', target: 'app-ai', label: 'AI Synthesis', animated: true, type: 'smoothstep', style: { stroke: '#8b5cf6', strokeWidth: 2 } });
     }
-    if (serverPkgStr) {
-      try {
-        const p = JSON.parse(serverPkgStr);
-        Object.assign(context.serverDeps, p.dependencies || {}, p.devDependencies || {});
-        Object.assign(context.allDeps, context.serverDeps);
-      } catch (e) {}
+  }
+
+  if (hasMongo || hasSql) {
+    const dbLabel = hasMongo && hasSql ? 'MongoDB & SQL Stores' : hasMongo ? 'MongoDB Document Store' : 'Relational SQL Store';
+    nodes.push({
+      id: 'app-db',
+      type: 'architectureNode',
+      data: {
+        label: dbLabel,
+        name: dbLabel,
+        category: 'PERSISTENCE LAYER',
+        badge: hasMongo ? 'MongoDB' : 'SQL',
+        color: '#10b981',
+        tech: Object.keys(allDeps).filter(k => ['mongoose', 'mongodb', 'pg', 'prisma', 'mysql2', 'sequelize'].includes(k)),
+        responsibilities: ['Persistent repository analyses, user sessions, and vulnerability reports'],
+        files: treeFiles.filter(f => f.includes('models/') || f.includes('schema')).slice(0, 4)
+      }
+    });
+    tiers.push({ category: 'Persistence Tier', title: dbLabel, tech: hasMongo ? 'MongoDB / Mongoose' : 'SQL', description: 'Persistent schemas & audit reports.', color: '#10b981' });
+    const src = nodes.find(n => n.id === 'app-api') ? 'app-api' : nodes[0]?.id;
+    if (src && src !== 'app-db') edges.push({ id: 'e-src-db', source: src, target: 'app-db', label: 'Persist', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } });
+    if (nodes.find(n => n.id === 'app-worker')) edges.push({ id: 'e-worker-db', source: 'app-worker', target: 'app-db', label: 'Save Snapshots', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } });
+  }
+
+  if (hasRedis) {
+    nodes.push({
+      id: 'app-redis',
+      type: 'architectureNode',
+      data: {
+        label: 'Redis Queue & Cache',
+        name: 'Redis Queue & Cache',
+        category: 'CACHE & BROKER',
+        badge: 'Redis',
+        color: '#ef4444',
+        tech: Object.keys(allDeps).filter(k => ['redis', 'ioredis', 'bullmq'].includes(k)),
+        responsibilities: ['Job queue transport and telemetry caching'],
+        files: treeFiles.filter(f => f.includes('redis') || f.includes('queues')).slice(0, 3)
+      }
+    });
+    if (nodes.find(n => n.id === 'app-api')) edges.push({ id: 'e-api-redis', source: 'app-api', target: 'app-redis', label: 'Enqueue Jobs', animated: true, type: 'smoothstep', style: { stroke: '#ef4444', strokeWidth: 2 } });
+    if (nodes.find(n => n.id === 'app-worker')) edges.push({ id: 'e-redis-worker', source: 'app-redis', target: 'app-worker', label: 'Consume Stream', animated: true, type: 'smoothstep', style: { stroke: '#f59e0b', strokeWidth: 2 } });
+  }
+
+  return {
+    nodes,
+    edges,
+    tiers,
+    architectureType: nodes.length > 3 ? 'Decoupled Multi-Tier Architecture' : 'Modular Software Architecture',
+    description: `Auto-discovered ${nodes.length} architectural layers in ${repoName}: ${nodes.map(n => n.data.name).join(' • ')}.`
+  };
+}
+
+const getRepoArchitecture = async (req, res) => {
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
+
+  try {
+    const { accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { repoName, deps } = await collectRepoDependencies({
+      repoId: decodedRepoFullName,
+      accessToken,
+      fallbackOwner
+    });
+    const allDeps = Object.fromEntries(deps.map(d => [d.name, d.version]));
+
+    let treeFiles = [];
+    if (isLocalRepoId(decodedRepoFullName)) {
+      treeFiles = scanLocalWorkspaceFiles().allFiles;
+    } else {
+      const { owner, repo } = parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
+      treeFiles = await withOctokit(accessToken, async (octokit) => {
+        const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
+        const { data: treeData } = await octokit.rest.git.getTree({ owner, repo, tree_sha: repoData.default_branch, recursive: 'true' });
+        return (treeData.tree || []).map(f => f.path);
+      }).catch(() => []);
     }
 
-    try {
-      const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
-      const { data: treeData } = await octokit.rest.git.getTree({ owner, repo, tree_sha: repoData.default_branch, recursive: 'true' });
-      context.treeFiles = (treeData.tree || []).map(f => f.path);
-    } catch (e) {}
-
-    const result = buildArchitecture(repo, context);
-    res.json(result);
+    res.json(buildDynamicArchitecture(repoName, allDeps, treeFiles));
   } catch (error) {
-    console.error('Error fetching architecture:', error);
-    res.status(500).json({ error: 'Failed to fetch architecture' });
+    console.error('Error fetching architecture:', error.message);
+    res.status(error.status || 500).json({ error: 'Failed to fetch architecture: ' + error.message });
   }
 };
 
 const getRepoDatabase = async (req, res) => {
-  const { id } = req.params;
-  const decodedRepoFullName = decodeURIComponent(id);
-
-  // Common multi-database engine architecture builder based on detected engines
-  const buildEngineDatabases = (repoName = 'GitPulse', detectedEngines = ['mongodb', 'redis'], customMongoNodes = null, customMongoEdges = null) => {
-    if (!detectedEngines || detectedEngines.length === 0) {
-      return {
-        databaseStack: [],
-        engineDatabases: {},
-        nodes: [],
-        edges: [],
-        message: 'No database engines or ORM dependencies detected in this repository.'
-      };
-    }
-
-    const mongoNodes = customMongoNodes && customMongoNodes.length > 0 ? customMongoNodes : [
-      {
-        id: 'User',
-        type: 'tableNode',
-        data: {
-          name: 'User',
-          engine: 'MongoDB',
-          badge: 'Collection',
-          color: '#10b981',
-          columns: [
-            { name: '_id', type: 'ObjectId', isPk: true },
-            { name: 'githubId', type: 'String (unique)' },
-            { name: 'username', type: 'String' },
-            { name: 'displayName', type: 'String' },
-            { name: 'accessToken', type: 'String (encrypted)' },
-            { name: 'createdAt', type: 'Date' }
-          ]
-        }
-      },
-      {
-        id: 'Repository',
-        type: 'tableNode',
-        data: {
-          name: 'Repository',
-          engine: 'MongoDB',
-          badge: 'Collection',
-          color: '#3b82f6',
-          columns: [
-            { name: '_id', type: 'ObjectId', isPk: true },
-            { name: 'githubId', type: 'Number (unique)' },
-            { name: 'name', type: 'String' },
-            { name: 'owner', type: 'String' },
-            { name: 'userId', type: 'ObjectId', isFk: true },
-            { name: 'defaultBranch', type: 'String' },
-            { name: 'isPrivate', type: 'Boolean' }
-          ]
-        }
-      },
-      {
-        id: 'Analysis',
-        type: 'tableNode',
-        data: {
-          name: 'Analysis',
-          engine: 'MongoDB',
-          badge: 'Collection',
-          color: '#f97316',
-          columns: [
-            { name: '_id', type: 'ObjectId', isPk: true },
-            { name: 'repositoryId', type: 'ObjectId', isFk: true },
-            { name: 'riskScore', type: 'Number' },
-            { name: 'churnHotspots', type: 'Array<Object>' },
-            { name: 'status', type: 'String' },
-            { name: 'completedAt', type: 'Date' }
-          ]
-        }
-      },
-      {
-        id: 'MetricSnapshot',
-        type: 'tableNode',
-        data: {
-          name: 'MetricSnapshot',
-          engine: 'MongoDB',
-          badge: 'Collection',
-          color: '#ec4899',
-          columns: [
-            { name: '_id', type: 'ObjectId', isPk: true },
-            { name: 'repositoryId', type: 'ObjectId', isFk: true },
-            { name: 'leadTimeHours', type: 'Number' },
-            { name: 'prVelocity', type: 'Number' },
-            { name: 'changeFailureRate', type: 'Number' },
-            { name: 'recordedAt', type: 'Date' }
-          ]
-        }
-      }
-    ];
-
-    const mongoEdges = customMongoEdges && customMongoEdges.length > 0 ? customMongoEdges : [
-      { id: 'e-u-r', source: 'User', target: 'Repository', animated: true, type: 'smoothstep', style: { stroke: '#10b981', strokeWidth: 2 } },
-      { id: 'e-r-a', source: 'Repository', target: 'Analysis', animated: true, type: 'smoothstep', style: { stroke: '#3b82f6', strokeWidth: 2 } },
-      { id: 'e-r-m', source: 'Repository', target: 'MetricSnapshot', animated: true, type: 'smoothstep', style: { stroke: '#3b82f6', strokeWidth: 2 } }
-    ];
-
-    const redisNodes = [
-      {
-        id: 'bull:repository-sync',
-        type: 'tableNode',
-        data: {
-          name: 'bull:repository-sync',
-          engine: 'Redis',
-          badge: 'BullMQ Queue',
-          color: '#ef4444',
-          unit: 'keys',
-          columns: [
-            { name: 'bull:repository-sync:id', type: 'Stream / Job ID', isPk: true },
-            { name: 'payload: { owner, repo }', type: 'JSON Hash' },
-            { name: 'bull:repository-sync:waiting', type: 'List (Pending)' },
-            { name: 'bull:repository-sync:active', type: 'Set (Processing)' },
-            { name: 'concurrency: 5 workers', type: 'Worker Pool' }
-          ]
-        }
-      },
-      {
-        id: 'cache:repo:metrics',
-        type: 'tableNode',
-        data: {
-          name: 'cache:repo:metrics',
-          engine: 'Redis',
-          badge: 'L2 Cache',
-          color: '#f59e0b',
-          unit: 'keys',
-          columns: [
-            { name: 'cache:repo:{id}:metrics', type: 'Hash (TTL 300s)', isPk: true },
-            { name: 'lead_time_sec', type: 'Float' },
-            { name: 'pr_velocity_score', type: 'Integer' },
-            { name: 'hotspot_hash', type: 'MD5 String' },
-            { name: 'eviction: volatile-lru', type: 'Eviction Policy' }
-          ]
-        }
-      },
-      {
-        id: 'session:auth',
-        type: 'tableNode',
-        data: {
-          name: 'session:auth',
-          engine: 'Redis',
-          badge: 'Session Store',
-          color: '#8b5cf6',
-          unit: 'keys',
-          columns: [
-            { name: 'session:{sessionId}', type: 'Hash (TTL 7d)', isPk: true },
-            { name: 'user_id', type: 'String' },
-            { name: 'rate_limit:ip:{ip}', type: 'Incr (60s window)' },
-            { name: 'jwt_blacklist:{jti}', type: 'String Flag' }
-          ]
-        }
-      }
-    ];
-
-    const redisEdges = [
-      { id: 'e-s-q', source: 'session:auth', target: 'bull:repository-sync', animated: true, type: 'smoothstep', style: { stroke: '#8b5cf6', strokeWidth: 2 } },
-      { id: 'e-q-c', source: 'bull:repository-sync', target: 'cache:repo:metrics', animated: true, type: 'smoothstep', style: { stroke: '#ef4444', strokeWidth: 2 } }
-    ];
-
-    const postgresNodes = [
-      {
-        id: 'users_sql',
-        type: 'tableNode',
-        data: {
-          name: 'users',
-          engine: 'PostgreSQL',
-          badge: 'SQL Table',
-          color: '#3b82f6',
-          columns: [
-            { name: 'id', type: 'UUID', isPk: true },
-            { name: 'email', type: 'VARCHAR(255)' },
-            { name: 'role', type: 'VARCHAR(50)' },
-            { name: 'created_at', type: 'TIMESTAMP' }
-          ]
-        }
-      },
-      {
-        id: 'workspaces_sql',
-        type: 'tableNode',
-        data: {
-          name: 'workspaces',
-          engine: 'PostgreSQL',
-          badge: 'SQL Table',
-          color: '#10b981',
-          columns: [
-            { name: 'id', type: 'UUID', isPk: true },
-            { name: 'owner_id', type: 'UUID', isFk: true },
-            { name: 'name', type: 'VARCHAR(100)' },
-            { name: 'plan_tier', type: 'VARCHAR(30)' }
-          ]
-        }
-      }
-    ];
-
-    const postgresEdges = [
-      { id: 'e-pg-u-w', source: 'users_sql', target: 'workspaces_sql', animated: true, type: 'smoothstep', style: { stroke: '#3b82f6', strokeWidth: 2 } }
-    ];
-
-    const databaseStack = [];
-    const engineDatabases = {};
-    let allNodes = [];
-    let allEdges = [];
-
-    if (detectedEngines.includes('mongodb')) {
-      databaseStack.push({
-        id: 'mongodb',
-        name: 'MongoDB',
-        type: 'NoSQL Document Store',
-        driver: 'Mongoose 8.x ORM',
-        status: 'Active (Schemas Extracted)',
-        color: '#10b981',
-        entityCount: `${mongoNodes.length} Collections`,
-        description: 'Primary transactional document datastore holding repository metadata, analysis models, and commit snapshots.',
-        schemaSource: 'Extracted from Mongoose Schema definitions in models/*.js'
-      });
-      engineDatabases.mongodb = {
-        name: 'MongoDB Document Architecture',
-        description: 'NoSQL collections with BSON field schemas, indexes, and cross-document references parsed via Mongoose AST.',
-        nodes: mongoNodes,
-        edges: mongoEdges,
-        stats: { totalCollections: mongoNodes.length, primaryKey: 'ObjectId (_id)', driver: 'Mongoose 8.x', indexType: 'Unique & Compound B-Tree' }
-      };
-      allNodes = [...allNodes, ...mongoNodes];
-      allEdges = [...allEdges, ...mongoEdges];
-    }
-
-    if (detectedEngines.includes('redis')) {
-      databaseStack.push({
-        id: 'redis',
-        name: 'Redis',
-        type: 'In-Memory Cache & Message Queues',
-        driver: 'ioredis / BullMQ',
-        status: 'Active (Pipelines & Cache Synced)',
-        color: '#ef4444',
-        entityCount: `${redisNodes.length} Namespaces`,
-        description: 'Ultra-low latency in-memory data layer powering asynchronous background workers (BullMQ), session storage, and rate limiting.',
-        schemaSource: 'Extracted from BullMQ Queue configs & Redis key namespaces'
-      });
-      engineDatabases.redis = {
-        name: 'Redis In-Memory & Queue Architecture',
-        description: 'High-throughput Redis key namespaces, BullMQ background queues, session stores, and rate limiting.',
-        nodes: redisNodes,
-        edges: redisEdges,
-        stats: { totalNamespaces: redisNodes.length, evictionPolicy: 'volatile-lru', queueSystem: 'BullMQ over Redis Streams', latency: '< 0.8ms' }
-      };
-      allNodes = [...allNodes, ...redisNodes];
-      allEdges = [...allEdges, ...redisEdges];
-    }
-
-    if (detectedEngines.includes('postgres')) {
-      databaseStack.push({
-        id: 'postgres',
-        name: 'PostgreSQL / SQL',
-        type: 'Relational Database',
-        driver: 'Prisma / pg',
-        status: 'Active (Relational Models Synced)',
-        color: '#3b82f6',
-        entityCount: `${postgresNodes.length} Tables`,
-        description: 'Relational persistence layer managing structured relational schemas, foreign keys, and transactions.',
-        schemaSource: 'Extracted from Prisma schemas and SQL definitions'
-      });
-      engineDatabases.postgres = {
-        name: 'PostgreSQL Relational Schema',
-        description: 'Relational tables with typed columns, Primary Keys, Foreign Key constraints, and relations.',
-        nodes: postgresNodes,
-        edges: postgresEdges,
-        stats: { totalTables: postgresNodes.length, constraintSystem: 'PK, FK, UNIQUE, NOT NULL', dialect: 'PostgreSQL 16 / ANSI SQL' }
-      };
-      allNodes = [...allNodes, ...postgresNodes];
-      allEdges = [...allEdges, ...postgresEdges];
-    }
-
-    // Cross-database integration edges if both mongo and redis exist
-    if (detectedEngines.includes('mongodb') && detectedEngines.includes('redis')) {
-      allEdges.push({
-        id: 'e-x-repo-bull',
-        source: 'Repository',
-        target: 'bull:repository-sync',
-        animated: true,
-        type: 'smoothstep',
-        style: { stroke: '#f59e0b', strokeWidth: 2, strokeDasharray: '4 4' }
-      });
-      allEdges.push({
-        id: 'e-x-bull-analysis',
-        source: 'bull:repository-sync',
-        target: 'Analysis',
-        animated: true,
-        type: 'smoothstep',
-        style: { stroke: '#ef4444', strokeWidth: 2, strokeDasharray: '4 4' }
-      });
-    }
-
-    engineDatabases.all = {
-      name: `Unified Architecture (${databaseStack.map(d => d.name).join(' + ')})`,
-      description: `Persistence topology showing real-time coordination between ${databaseStack.map(d => d.name).join(' and ')}.`,
-      nodes: allNodes,
-      edges: allEdges,
-      stats: { totalEngines: databaseStack.length, totalEntities: allNodes.length, relationships: allEdges.length, extractionMethod: 'Full AST Dependency & Schema Parser' }
-    };
-
-    return {
-      databaseStack,
-      engineDatabases,
-      nodes: allNodes,
-      edges: allEdges
-    };
-  };
-
-  // Demo Workspace: GitPulse strictly uses MongoDB and Redis (NO PostgreSQL)
-  if (decodedRepoFullName === 'demo' || (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo')) {
-    return res.json(buildEngineDatabases('GitPulse Demo', ['mongodb', 'redis']));
-  }
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
 
   try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
+    const { accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { deps } = await collectRepoDependencies({
+      repoId: decodedRepoFullName,
+      accessToken,
+      fallbackOwner
+    });
 
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username;
-      repo = parts[0];
-    }
-
-    const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
-    const { data: treeData } = await octokit.rest.git.getTree({ owner, repo, tree_sha: repoData.default_branch, recursive: 'true' });
-    
-    // Check package.json dependencies to detect real database engines
-    let packageDeps = {};
-    const packageBlob = treeData.tree.find(f => f.type === 'blob' && f.path.endsWith('package.json') && !f.path.includes('node_modules'));
-    if (packageBlob) {
-      try {
-        const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: packageBlob.path });
-        const pkg = JSON.parse(Buffer.from(fileData.content, 'base64').toString('utf-8'));
-        packageDeps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-      } catch (e) {}
-    }
-
+    const depNames = new Set(deps.map(d => d.name.toLowerCase()));
     const detectedEngines = [];
-    if (packageDeps['mongoose'] || packageDeps['mongodb']) detectedEngines.push('mongodb');
-    if (packageDeps['ioredis'] || packageDeps['redis'] || packageDeps['bullmq'] || packageDeps['bull']) detectedEngines.push('redis');
-    if (packageDeps['pg'] || packageDeps['prisma'] || packageDeps['sequelize'] || packageDeps['typeorm'] || packageDeps['knex']) detectedEngines.push('postgres');
-
-    // Find model files if mongodb is detected
-    const modelFiles = treeData.tree
-      .filter(f => f.type === 'blob' && (f.path.includes('models/') || f.path.includes('schema') || /\.model\.(js|ts)$/.test(f.path)))
-      .slice(0, 10);
+    if (depNames.has('mongoose') || depNames.has('mongodb')) detectedEngines.push('mongodb');
+    if (depNames.has('ioredis') || depNames.has('redis') || depNames.has('bullmq') || depNames.has('bull')) detectedEngines.push('redis');
+    if (depNames.has('pg') || depNames.has('prisma') || depNames.has('sequelize') || depNames.has('typeorm') || depNames.has('knex') || depNames.has('mysql2')) {
+      detectedEngines.push('postgres');
+    }
 
     const mongoNodes = [];
     const mongoEdges = [];
-    const colors = ['#10b981', '#3b82f6', '#f97316', '#ec4899', '#8b5cf6', '#ef4444', '#06b6d4', '#84cc16'];
+    const colors = ['#10b981', '#3b82f6', '#f97316', '#ec4899', '#8b5cf6', '#06b6d4'];
 
-    if (modelFiles.length > 0) {
-      if (!detectedEngines.includes('mongodb')) detectedEngines.push('mongodb');
+    if (isLocalRepoId(decodedRepoFullName)) {
+      const rootDir = getLocalRepoRoot();
+      const workspace = scanLocalWorkspaceFiles(rootDir);
+      const modelFiles = workspace.allFiles
+        .filter(p => (p.includes('/models/') || p.startsWith('models/')) && p.endsWith('.js'))
+        .filter(p => {
+          // Avoid duplicates when apps/api/src/models re-exports packages/shared/models
+          const base = path.posix.basename(p);
+          const sharedDup = workspace.allFiles.some(other => other.startsWith('packages/shared/models/') && path.posix.basename(other) === base);
+          return !sharedDup || p.startsWith('packages/shared/models/');
+        });
 
-      await Promise.all(modelFiles.map(async (file, index) => {
+      modelFiles.forEach((relPath, idx) => {
         try {
-          const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: file.path });
-          const content = Buffer.from(fileData.content, 'base64').toString('utf-8');
-          
-          const fileName = file.path.split('/').pop().replace(/\.(js|ts|model\.js)$/, '');
-          const modelName = fileName.charAt(0).toUpperCase() + fileName.slice(1);
-          
-          const columns = [{ name: '_id', type: 'ObjectId', isPk: true }];
-          
-          const fieldMatches = content.matchAll(/([a-zA-Z0-9_]+)\s*:\s*(?:{\s*type\s*:\s*([a-zA-Z0-9_]+)|([a-zA-Z0-9_]+))/g);
-          for (const match of fieldMatches) {
-             const fieldName = match[1];
-             const fieldType = match[2] || match[3];
-             if (fieldName !== 'type' && fieldName !== 'timestamps' && fieldName !== 'schema') {
-                if (columns.length < 10) {
-                   columns.push({ name: fieldName, type: fieldType || 'Mixed' });
-                }
-             }
-          }
-
-          const nodeColor = colors[index % colors.length];
-
+          const content = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+          if (!content.includes('Schema') && !content.includes('mongoose')) return;
+          const modelName = path.basename(relPath, '.js');
           mongoNodes.push({
             id: modelName,
             type: 'tableNode',
-            data: { 
-              name: modelName, 
-              engine: 'MongoDB', 
-              badge: 'Collection', 
-              columns, 
-              path: file.path, 
-              color: nodeColor 
+            data: {
+              name: modelName,
+              engine: 'MongoDB',
+              badge: 'Collection',
+              columns: extractMongooseColumns(content),
+              path: relPath,
+              color: colors[idx % colors.length]
             }
           });
-        } catch (err) {}
-      }));
+        } catch (_) {}
+      });
+    } else {
+      const { owner, repo } = parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
+      await withOctokit(accessToken, async (octokit) => {
+        const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
+        const { data: treeData } = await octokit.rest.git.getTree({ owner, repo, tree_sha: repoData.default_branch, recursive: 'true' });
 
-      // Auto-link mongo nodes based on references
-      for (let i = 0; i < mongoNodes.length; i++) {
-         for (let j = 0; j < mongoNodes.length; j++) {
-            if (i === j) continue;
-            const refMatch = mongoNodes[i].data.columns.some(c => c.name.toLowerCase().includes(mongoNodes[j].id.toLowerCase()));
-            if (refMatch) {
-               mongoEdges.push({
-                 id: `e-${mongoNodes[i].id}-${mongoNodes[j].id}`,
-                 source: mongoNodes[j].id,
-                 target: mongoNodes[i].id,
-                 animated: true,
-                 type: 'smoothstep',
-                 style: { stroke: mongoNodes[j].data.color, strokeWidth: 2, opacity: 0.8 }
-               });
-            }
-         }
+        const modelFiles = (treeData.tree || [])
+          .filter(f => f.type === 'blob' && (f.path.includes('models/') || f.path.includes('schema') || /\.model\.(js|ts)$/.test(f.path)))
+          .slice(0, 10);
+
+        if (modelFiles.length > 0 && !detectedEngines.includes('mongodb')) {
+          detectedEngines.push('mongodb');
+        }
+
+        await Promise.all(modelFiles.map(async (file, idx) => {
+          try {
+            const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: file.path });
+            if (!fileData?.content) return;
+            const content = Buffer.from(fileData.content, 'base64').toString('utf8');
+            const rawName = file.path.split('/').pop().replace(/\.(js|ts|model\.js)$/, '');
+            const modelName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+            mongoNodes.push({
+              id: modelName,
+              type: 'tableNode',
+              data: {
+                name: modelName,
+                engine: 'MongoDB',
+                badge: 'Collection',
+                columns: extractMongooseColumns(content),
+                path: file.path,
+                color: colors[idx % colors.length]
+              }
+            });
+          } catch (_) {}
+        }));
+      });
+    }
+
+    for (let i = 0; i < mongoNodes.length; i++) {
+      for (let j = 0; j < mongoNodes.length; j++) {
+        if (i === j) continue;
+        const refMatch = mongoNodes[i].data.columns.some(c =>
+          c.name.toLowerCase().includes(mongoNodes[j].id.toLowerCase()) ||
+          String(c.type).toLowerCase().includes(mongoNodes[j].id.toLowerCase())
+        );
+        if (refMatch) {
+          mongoEdges.push({
+            id: `e-${mongoNodes[i].id}-${mongoNodes[j].id}`,
+            source: mongoNodes[j].id,
+            target: mongoNodes[i].id,
+            animated: true,
+            type: 'smoothstep',
+            style: { stroke: mongoNodes[j].data.color, strokeWidth: 2, opacity: 0.85 }
+          });
+        }
       }
     }
 
-    const result = buildEngineDatabases(repo, detectedEngines, mongoNodes, mongoEdges);
-    res.json(result);
+    res.json(buildDatabaseTopology(detectedEngines, mongoNodes, mongoEdges));
   } catch (error) {
-    console.error('Error fetching database stats:', error);
-    res.json(buildEngineDatabases(decodedRepoFullName, ['mongodb', 'redis']));
+    console.error('Error fetching database stats:', error.message);
+    res.status(error.status || 500).json({ error: 'Failed to analyze database topology: ' + error.message });
   }
 };
 
 const getRepoDependencies = async (req, res) => {
-  const { id } = req.params;
-  const decodedRepoFullName = decodeURIComponent(id);
-
-  // Demo Workspace: Parse actual local package.json files on disk
-  if (decodedRepoFullName === 'demo' || (process.env.MOCK_MODE === 'true' && req.user.githubId === 'demo-user-123' && decodedRepoFullName === 'demo')) {
-    try {
-      let rootDir = path.resolve(__dirname, '../../../../');
-      if (!fs.existsSync(path.join(rootDir, 'apps'))) {
-        rootDir = path.resolve(__dirname, '../../../');
-      }
-      const pkgPaths = [
-        path.join(rootDir, 'apps', 'api', 'package.json'),
-        path.join(rootDir, 'apps', 'web', 'package.json'),
-        path.join(rootDir, 'package.json')
-      ];
-
-      const allDepsMap = new Map();
-
-      pkgPaths.forEach(p => {
-        if (fs.existsSync(p)) {
-          try {
-            const pkg = JSON.parse(fs.readFileSync(p, 'utf-8'));
-            if (pkg.dependencies) {
-              Object.entries(pkg.dependencies).forEach(([name, ver]) => {
-                if (!allDepsMap.has(name)) allDepsMap.set(name, { name, version: ver, type: 'dependencies' });
-              });
-            }
-            if (pkg.devDependencies) {
-              Object.entries(pkg.devDependencies).forEach(([name, ver]) => {
-                if (!allDepsMap.has(name)) allDepsMap.set(name, { name, version: ver, type: 'devDependencies' });
-              });
-            }
-          } catch (e) {}
-        }
-      });
-
-      const allDeps = Array.from(allDepsMap.values());
-      
-      const data = allDeps.map((dep, idx) => {
-        const cleanVer = dep.version.replace(/[\^~><=]/g, '');
-        // Determine realistic semver status based on known dependencies
-        const isOutdated = ['6.9.1', '8.5.1', '4.18.2', '16.0.3', '4.9.5', '8.36.0'].includes(cleanVer);
-        let latest = cleanVer;
-        if (cleanVer === '6.9.1') latest = '8.3.0';
-        else if (cleanVer === '8.5.1') latest = '9.0.2';
-        else if (cleanVer === '4.18.2') latest = '4.21.1';
-        else if (cleanVer === '16.0.3') latest = '16.4.5';
-        else if (cleanVer === '4.9.5') latest = '5.4.5';
-        else if (cleanVer === '8.36.0') latest = '8.57.0';
-
-        return {
-          id: idx,
-          name: dep.name,
-          current: cleanVer,
-          version: dep.version,
-          latest,
-          status: isOutdated ? 'outdated' : 'up-to-date',
-          type: dep.type,
-          vulnerabilities: 0,
-          cve: null,
-          severity: null,
-          license: 'MIT'
-        };
-      });
-
-      const stats = {
-        total: data.length,
-        vulnerable: 0,
-        outdated: data.filter(d => d.status === 'outdated').length,
-        upToDate: data.filter(d => d.status === 'up-to-date').length
-      };
-
-      return res.json({ data, stats });
-    } catch (err) {
-      console.error('Failed to parse local dependencies:', err);
-    }
-  }
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
 
   try {
-    const fullUser = await User.findById(req.user._id);
-    if (!fullUser || !fullUser.accessToken) return res.status(401).json({ error: 'No token' });
+    const { accessToken, fallbackOwner } = await resolveAuthContext(req);
+    const { repoName, deps } = await collectRepoDependencies({
+      repoId: decodedRepoFullName,
+      accessToken,
+      fallbackOwner
+    });
 
-    const isDemo = fullUser.accessToken === 'demo_token';
-    const octokit = isDemo 
-      ? new Octokit(process.env.GITHUB_PAT ? { auth: process.env.GITHUB_PAT } : undefined) 
-      : new Octokit({ auth: fullUser.accessToken });
-    let owner, repo;
-    const parts = decodedRepoFullName.split('/');
-    if (parts.length === 2) {
-      [owner, repo] = parts;
-    } else {
-      owner = fullUser.username;
-      repo = parts[0];
-    }
-
-    let allDepsMap = new Map();
-
-    try {
-      const { data: repoData } = await octokit.rest.repos.get({ owner, repo });
-      const { data: treeData } = await octokit.rest.git.getTree({ owner, repo, tree_sha: repoData.default_branch, recursive: 'true' });
-      
-      const packageFiles = treeData.tree.filter(f => f.type === 'blob' && f.path.endsWith('package.json') && !f.path.includes('node_modules'));
-
-      await Promise.all(packageFiles.slice(0, 5).map(async (file) => {
-         try {
-           const { data: fileData } = await octokit.rest.repos.getContent({ owner, repo, path: file.path });
-           const pkg = JSON.parse(Buffer.from(fileData.content, 'base64').toString('utf-8'));
-           
-           if (pkg.dependencies) {
-             Object.entries(pkg.dependencies).forEach(([name, ver]) => allDepsMap.set(name, { name, version: ver, type: 'dependencies' }));
-           }
-           if (pkg.devDependencies) {
-             Object.entries(pkg.devDependencies).forEach(([name, ver]) => {
-               if (!allDepsMap.has(name)) allDepsMap.set(name, { name, version: ver, type: 'devDependencies' });
-             });
-           }
-         } catch(e) {}
-      }));
-    } catch (err) {
-      console.error('Failed to parse package.json from tree:', err);
-    }
-
-    const allDeps = Array.from(allDepsMap.values());
-
-    if (allDeps.length === 0) {
-      return res.json({ data: [], stats: { total: 0, vulnerable: 0, outdated: 0, upToDate: 0 } });
-    }
-
-    // Live NPM version check
-    const data = await Promise.all(allDeps.slice(0, 30).map(async (dep, idx) => {
-      let latest = dep.version.replace(/[\^~><=]/g, '');
-      let status = 'up-to-date';
-
-      try {
-        const npmRes = await fetch(`https://registry.npmjs.org/${dep.name}/latest`);
-        if (npmRes.ok) {
-           const npmData = await npmRes.json();
-           latest = npmData.version;
-           const currentClean = dep.version.replace(/[\^~><=]/g, '');
-           if (currentClean !== latest) {
-              status = 'outdated';
-           }
-        }
-      } catch (err) {}
-
-      return {
-        id: idx,
-        name: dep.name,
-        current: dep.version.replace(/[\^~><=]/g, ''),
-        version: dep.version,
-        latest,
-        status,
-        type: dep.type,
-        vulnerabilities: 0,
-        cve: null,
-        severity: null,
-        license: 'MIT'
-      };
-    }));
-
-    const stats = {
-      total: data.length,
-      vulnerable: 0,
-      outdated: data.filter(d => d.status === 'outdated').length,
-      upToDate: data.filter(d => d.status === 'up-to-date').length
-    };
-
-    res.json({ data, stats });
+    const { data, stats } = await enrichDependencies(deps);
+    res.json({ repository: repoName, data, stats });
   } catch (error) {
-    console.error('Error fetching dependencies:', error);
-    res.status(500).json({ error: 'Failed to fetch dependencies' });
+    console.error('Error fetching dependencies:', error.message);
+    res.status(error.status || 500).json({ error: 'Failed to fetch dependencies: ' + error.message });
   }
 };
-
-const { Queue } = require('bullmq');
-
-const connection = {
-  host: process.env.REDIS_HOST || 'localhost',
-  port: parseInt(process.env.REDIS_PORT || '6379'),
-  maxRetriesPerRequest: null,
-  retryStrategy: () => null // Don't aggressively loop if Redis is not running
-};
-const syncQueue = new Queue('repository-sync', { connection });
-syncQueue.on('error', () => { /* Suppress unhandled ECONNREFUSED when Redis is down */ });
 
 const analyzeRepo = async (req, res) => {
   const { repoUrl } = req.body;
   if (!repoUrl) return res.status(400).json({ error: 'repoUrl is required' });
 
   try {
-    let owner, repo;
-    
-    // Parse GitHub URL or owner/repo format
-    const cleanUrl = repoUrl.replace(/^(https?:\/\/)?(www\.)?github\.com\//, '').replace(/\/$/, '');
-    const parts = cleanUrl.split('/');
-    
-    if (parts.length >= 2) {
-      owner = parts[0];
-      repo = parts[1].replace('.git', '');
-    } else {
+    const isLocal = isLocalRepoId(repoUrl);
+    const { owner, repo } = isLocal ? { owner: 'local', repo: 'gitpulse' } : parseRepoIdentifier(repoUrl);
+    if (!owner || !repo) {
       return res.status(400).json({ error: 'Invalid repository format. Use owner/repo or a GitHub URL' });
     }
 
-    // Queue the job
-    await syncQueue.add('sync', {
-      repositoryId: `${owner}/${repo}`,
+    const { accessToken } = await resolveAuthContext(req);
+    const job = await syncQueue.add('sync', {
+      repositoryId: isLocal ? 'demo' : `${owner}/${repo}`,
       owner,
       repo,
-      event: 'manual_analysis'
+      event: 'manual_analysis',
+      accessToken
     });
 
-    res.json({ success: true, owner, repo, message: 'Repository queued for analysis' });
+    res.json({
+      success: true,
+      jobId: job.id,
+      owner,
+      repo,
+      repoId: isLocal ? 'demo' : `${owner}/${repo}`,
+      message: 'Repository queued to BullMQ worker for analysis'
+    });
   } catch (error) {
     console.error('Failed to queue repository:', error);
-    res.status(500).json({ error: 'Failed to queue repository' });
+    res.status(500).json({ error: 'Failed to queue repository: ' + error.message });
   }
 };
 
-module.exports = { getRepoMetrics, getMyRepos, getRepoEngineering, getRepoCodebase, getFileDetails, getRepoHotspots, getRepoArchitecture, getRepoDatabase, getRepoDependencies, analyzeRepo };
+const syncRepo = async (req, res) => {
+  const decodedRepoFullName = decodeURIComponent(req.params.id || 'demo');
+  const isLocal = isLocalRepoId(decodedRepoFullName);
+  const { fallbackOwner, accessToken } = await resolveAuthContext(req);
+  const { owner, repo } = isLocal
+    ? { owner: 'local', repo: 'gitpulse' }
+    : parseRepoIdentifier(decodedRepoFullName, fallbackOwner);
+
+  try {
+    const job = await syncQueue.add('sync', {
+      repositoryId: isLocal ? 'demo' : `${owner}/${repo}`,
+      owner,
+      repo,
+      accessToken,
+      event: 'manual_sync_trigger'
+    });
+
+    res.json({
+      success: true,
+      message: 'Sync job queued to BullMQ worker',
+      jobId: job.id,
+      repository: isLocal ? 'local/gitpulse' : `${owner}/${repo}`
+    });
+  } catch (err) {
+    console.error('Failed to dispatch sync job:', err);
+    res.status(500).json({ error: 'Failed to queue sync job: ' + err.message });
+  }
+};
+
+module.exports = {
+  getRepoMetrics,
+  getMyRepos,
+  getRepoEngineering,
+  getRepoCodebase,
+  getFileDetails,
+  getRepoHotspots,
+  getRepoArchitecture,
+  getRepoDatabase,
+  getRepoDependencies,
+  analyzeRepo,
+  syncRepo
+};

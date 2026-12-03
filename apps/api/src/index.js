@@ -9,6 +9,7 @@ const connectDB = require('./config/db');
 const setupPassport = require('./config/passport');
 const authRoutes = require('./routes/auth.routes');
 const reposRoutes = require('./routes/repos.routes');
+const reportsRoutes = require('./routes/reports.routes');
 const webhookRoutes = require('./routes/webhook.routes');
 const aiRoutes = require('./routes/ai.routes');
 const { initSocket } = require('./socket');
@@ -24,7 +25,9 @@ const PORT = process.env.PORT || 3000;
 
 connectDB();
 
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: false
+}));
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:5173',
   credentials: true
@@ -40,14 +43,14 @@ setupPassport();
 
 app.use('/api/auth', authRoutes);
 app.use('/api/repos', reposRoutes);
+app.use('/api', reportsRoutes);
 app.use('/api/webhooks', webhookRoutes);
 app.use('/api/ai', aiRoutes);
 
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', mockMode: process.env.MOCK_MODE === 'true' });
+  res.json({ status: 'ok', mockMode: false });
 });
 
 server.listen(PORT, () => {
   console.log(`API Server running on port ${PORT}`);
 });
-// Trigger nodemon restart 3

@@ -4,15 +4,7 @@ import { ShieldCheck, AlertTriangle, CheckCircle2, FileCode, Gauge, Cpu, Wrench,
 const CodeHealthMetrics = ({ fileMetrics = null, metrics = null }) => {
   const [filter, setFilter] = useState('all');
 
-  const files = (fileMetrics && fileMetrics.length > 0) ? fileMetrics : [
-    { name: 'Database.jsx', path: 'apps/web/src/pages/Database.jsx', loc: 448, complexity: 14.8, churn: '14 commits', contributors: 4, debt: '2.5 hrs', risk: 'high', recommendation: 'Abstract multi-engine canvas renderer into sub-hook' },
-    { name: 'Codebase.jsx', path: 'apps/web/src/pages/Codebase.jsx', loc: 278, complexity: 11.2, churn: '11 commits', contributors: 3, debt: '1.8 hrs', risk: 'high', recommendation: 'Implement tab state memoization and virtualization' },
-    { name: 'Dashboard.jsx', path: 'apps/web/src/pages/Dashboard.jsx', loc: 320, complexity: 9.4, churn: '9 commits', contributors: 3, debt: '1.2 hrs', risk: 'med', recommendation: 'Decouple metric card components' },
-    { name: 'Overview.jsx', path: 'apps/web/src/pages/Overview.jsx', loc: 260, complexity: 7.1, churn: '7 commits', contributors: 2, debt: '0.8 hrs', risk: 'med', recommendation: 'Telemetry pipeline optimized' },
-    { name: 'passport.js', path: 'apps/api/src/config/passport.js', loc: 65, complexity: 6.2, churn: '5 commits', contributors: 2, debt: '0.5 hrs', risk: 'med', recommendation: 'OAuth2 callback authentication secure' },
-    { name: 'User.js', path: 'apps/api/src/models/User.js', loc: 45, complexity: 3.1, churn: '4 commits', contributors: 2, debt: '0.2 hrs', risk: 'low', recommendation: 'Optimal - Mongoose schema frozen and indexed' },
-    { name: 'worker.js', path: 'packages/worker/src/index.js', loc: 180, complexity: 5.4, churn: '3 commits', contributors: 1, debt: '0.4 hrs', risk: 'low', recommendation: 'Optimal - Sandboxed BullMQ background processor' }
-  ];
+  const files = Array.isArray(fileMetrics) ? fileMetrics : [];
 
   const filteredFiles = files.filter(f => {
     if (filter === 'high') return f.risk === 'high';
@@ -29,9 +21,10 @@ const CodeHealthMetrics = ({ fileMetrics = null, metrics = null }) => {
   const highestRiskFile = [...files].sort((a, b) => b.complexity - a.complexity)[0] || { name: 'core.js', complexity: 4.2 };
   const largestLocFile = [...files].sort((a, b) => b.loc - a.loc)[0] || { name: 'core.js', loc: 150 };
 
-  const maintainability = metrics?.maintainabilityIndex || 88.4;
-  const grade = metrics?.maintainabilityGrade || (maintainability >= 85 ? 'Grade A' : 'Grade B');
-  const avgComplexity = metrics?.avgComplexity || (files.reduce((acc, f) => acc + f.complexity, 0) / (files.length || 1)).toFixed(1);
+  const maintainability = metrics?.maintainabilityIndex ?? 0;
+  const grade = metrics?.maintainabilityGrade || (maintainability >= 85 ? 'Grade A' : maintainability >= 70 ? 'Grade B' : 'Grade C');
+  const avgComplexity = metrics?.avgComplexity ?? (files.length ? (files.reduce((acc, f) => acc + f.complexity, 0) / files.length).toFixed(1) : '0.0');
+  const lowRiskPct = files.length ? ((files.filter(f => f.risk !== 'high').length / files.length) * 100).toFixed(1) : '100.0';
 
   return (
     <div className="space-y-6 pb-6 animate-in fade-in duration-300">
@@ -79,10 +72,10 @@ const CodeHealthMetrics = ({ fileMetrics = null, metrics = null }) => {
             <Layers size={16} className="text-purple-400" />
           </div>
           <div className="flex items-baseline space-x-2">
-            <span className="text-2xl font-bold font-mono text-purple-400">96.4%</span>
-            <span className="text-xs text-purple-400/80">Cohesion</span>
+            <span className="text-2xl font-bold font-mono text-purple-400">{lowRiskPct}%</span>
+            <span className="text-xs text-purple-400/80">Low/Med Risk</span>
           </div>
-          <p className="text-[11px] text-muted-foreground mt-2">0 cyclic dependencies detected across architectural tiers.</p>
+          <p className="text-[11px] text-muted-foreground mt-2">{files.filter(f => f.risk === 'high').length} high-complexity file(s) flagged across {files.length} files.</p>
         </div>
       </div>
 

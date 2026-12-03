@@ -3,7 +3,7 @@ const User = require('../models/User');
 
 const githubCallback = (req, res) => {
   const token = generateToken(req.user._id);
-  
+
   res.cookie('jwt', token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -27,23 +27,19 @@ const logout = (req, res) => {
 };
 
 const demoLogin = async (req, res) => {
-  if (process.env.MOCK_MODE !== 'true') {
-    return res.status(403).json({ error: 'Demo mode is disabled' });
-  }
-  
   let user = await User.findOne({ githubId: 'demo-user-123' });
   if (!user) {
     user = await User.create({
       githubId: 'demo-user-123',
-      username: 'demo_user',
-      displayName: 'Demo User',
+      username: 'guest_analyst',
+      displayName: 'Guest Analyst',
       avatarUrl: 'https://avatars.githubusercontent.com/u/9919?s=200&v=4',
       accessToken: 'demo_token'
     });
   }
 
   const token = generateToken(user._id);
-  
+
   res.cookie('jwt', token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -51,7 +47,7 @@ const demoLogin = async (req, res) => {
     maxAge: 7 * 24 * 60 * 60 * 1000
   });
 
-  res.json({ message: 'Demo login successful', user });
+  res.json({ message: 'Guest workspace session started', user });
 };
 
 module.exports = { githubCallback, getMe, logout, demoLogin };
